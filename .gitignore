@@ -8,3 +8,6 @@ benchmark*.json
 .superpowers/
 lora/adapter/
 lora/results.json
+# Local-only agent planning and scratch artifacts
+.superpowers/
+docs/superpowers/
