@@ -29,7 +29,7 @@ def run_eval(
 
     from peft import PeftModel
 
-    peft_model = PeftModel.from_pretrained(base, adapter_dir).to(device)
+    peft_model = PeftModel.from_pretrained(base, adapter_dir)
     after = evaluate_model(peft_model, tokenizer, questions, device=device)
     return {"before": before, "after": after}
 
