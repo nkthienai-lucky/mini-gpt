@@ -3,7 +3,7 @@
 Run locally:
     python app.py
 
-Deployed on a Hugging Face Space (CPU basic, free): the Space runtime executes
+Deployed on Render (free web service); the start command executes
 this file directly and serves the Gradio interface on port 7860.
 """
 

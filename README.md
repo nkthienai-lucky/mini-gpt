@@ -245,11 +245,12 @@ The exact values vary by machine; the command records the conditions in its JSON
 `lora/` adds the stage-2 bonus: QLoRA fine-tuning of `Qwen/Qwen3.5-0.8B` (HF weights, 4-bit NF4) to always answer Vietnamese AI questions in the fixed JSON schema `{"answer", "reason", "lang": "vi"}` — behavior shaping, not knowledge injection (knowledge is RAG's job, stage 3).
 
 ```bash
+pip install -r requirements-lora.txt  # peft, transformers, bitsandbytes (CUDA only)
 python -m lora.train_lora            # ~263 steps, RTX 5060, loss 3.05 → 0.54
 python -m lora.evaluate_lora         # before/after on 30 held-out questions
 ```
 
-Measured (greedy decoding, same 30 questions, answers never seen in training):
+Measured (greedy decoding, same 30 held-out questions; the questions are new, but the reference answers reuse the topics seen in training, so this measures format compliance, not knowledge):
 
 | Phase | n | parse_ok | schema_ok | schema_rate |
 |---|---:|---:|---:|---:|
