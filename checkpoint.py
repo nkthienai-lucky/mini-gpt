@@ -46,7 +46,7 @@ def load_checkpoint(
     path: Path,
     device: torch.device,
 ) -> tuple[MiniGPT, CharTokenizer, dict[str, Any]]:
-    payload = torch.load(path, map_location=device, weights_only=False)
+    payload = torch.load(path, map_location=device, weights_only=True)
     if payload.get("format_version") != FORMAT_VERSION:
         raise ValueError(
             f"unsupported checkpoint format: {payload.get('format_version')!r}"

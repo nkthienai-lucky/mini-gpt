@@ -17,10 +17,16 @@ HF_REPO_ID = "Thienpkae/mini-gpt-shakespeare"
 HF_FILENAME = "shakespeare.pt"
 
 
-def hf_hub_download(repo_id: str, filename: str, local_dir: Path) -> Path:  # pragma: no cover - thin wrapper
+def hf_hub_download(
+    repo_id: str, filename: str, local_dir: Path, revision: str | None = None
+) -> Path:  # pragma: no cover - thin wrapper
     from huggingface_hub import hf_hub_download as _download
 
-    return Path(_download(repo_id=repo_id, filename=filename, local_dir=local_dir))
+    return Path(
+        _download(
+            repo_id=repo_id, filename=filename, local_dir=local_dir, revision=revision
+        )
+    )
 
 
 def sanitize_prompt(tokenizer: CharTokenizer, prompt: str) -> str:
@@ -31,7 +37,10 @@ def sanitize_prompt(tokenizer: CharTokenizer, prompt: str) -> str:
 def fit_to_context(prompt: str, block_size: int, reserved: int = DEFAULT_RESERVED) -> str:
     """Keep the tail of the prompt so prompt + reserved tokens fit the context."""
     budget = max(block_size - reserved, 0)
-    return prompt[-budget:] if len(prompt) > budget else prompt
+    if len(prompt) <= budget:
+        return prompt
+    # explicit slice: prompt[-0:] would return the whole prompt when budget == 0
+    return prompt[len(prompt) - budget :]
 
 
 def available_new_tokens(prompt_length: int, block_size: int) -> int:
@@ -85,6 +94,7 @@ def ensure_checkpoint(path: Path | None = None) -> Path:
         HF_REPO_ID,
         HF_FILENAME,
         path.parent,
+        revision=os.environ.get("MINIGPT_CHECKPOINT_REVISION") or None,
     )
     if not downloaded.is_file():
         raise FileNotFoundError(f"checkpoint not found locally or on the Hub: {path}")

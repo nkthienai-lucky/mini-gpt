@@ -54,6 +54,30 @@ def test_fit_to_context_keeps_prompt_within_limit():
     assert fit_to_context("a" * 96, 128, reserved=32) == "a" * 96
 
 
+def test_fit_to_context_zero_budget_returns_empty():
+    assert fit_to_context("abc", 32, reserved=32) == ""
+    assert fit_to_context("abc", 10, reserved=32) == ""
+
+
+def test_ensure_checkpoint_passes_revision_env(tmp_path, monkeypatch):
+    from webapp import ensure_checkpoint
+
+    local = tmp_path / "shakespeare.pt"
+    downloaded = tmp_path / "hub" / "shakespeare.pt"
+    downloaded.parent.mkdir()
+    downloaded.write_bytes(b"checkpoint")
+    seen = {}
+
+    def fake_download(repo_id, filename, local_dir, revision=None):
+        seen["revision"] = revision
+        return downloaded
+
+    monkeypatch.setattr("webapp.hf_hub_download", fake_download)
+    monkeypatch.setenv("MINIGPT_CHECKPOINT_REVISION", "abc123")
+    ensure_checkpoint(local)
+    assert seen["revision"] == "abc123"
+
+
 def test_fit_to_context_truncates_long_prompts_to_the_tail():
     prompt = "abcdefghij" * 30
 
@@ -173,7 +197,7 @@ def test_ensure_checkpoint_downloads_missing_file_from_hub(tmp_path, monkeypatch
     downloaded.write_bytes(b"checkpoint")
     monkeypatch.delenv("MINIGPT_CHECKPOINT", raising=False)
 
-    def fake_download(repo_id, filename, local_dir):
+    def fake_download(repo_id, filename, local_dir, revision=None):
         assert repo_id == "Thienpkae/mini-gpt-shakespeare"
         assert filename == "shakespeare.pt"
         return downloaded
