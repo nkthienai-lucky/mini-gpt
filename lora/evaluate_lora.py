@@ -21,7 +21,7 @@ def run_eval(
     """Evaluate base vs adapter on the same questions, greedy decoding."""
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tokenizer = load_tokenizer()
-    base = load_base_model().to(device)
+    base = load_base_model(device)
     before = evaluate_model(base, tokenizer, questions, device=device)
 
     if adapter_dir is None:

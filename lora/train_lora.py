@@ -58,7 +58,7 @@ def train(
     tokenizer = load_tokenizer()
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
-    model = load_base_model().to(device)
+    model = load_base_model(device)
     peft_model = attach_lora(model)
 
     pairs = load_pairs(Path(data_path))
@@ -73,11 +73,22 @@ def train(
     losses: list[float] = []
     generator = torch.Generator().manual_seed(1337)
     order = torch.randperm(len(examples), generator=generator).tolist()
-    accum_batches: list[list[tuple[list[int], list[int]]]] = []
-    for start in range(0, len(order), BATCH_SIZE * GRAD_ACCUM):
-        chunk = [examples[i] for i in order[start : start + BATCH_SIZE * GRAD_ACCUM]]
-        for b in range(0, len(chunk), BATCH_SIZE):
-            accum_batches.append(chunk[b : b + BATCH_SIZE])
+    # Fixed micro-batches of BATCH_SIZE examples (partial last one kept); the
+    # micro-batch order is reshuffled each epoch below. NOTE: ``step`` and
+    # ``max_steps`` count micro-batches, not optimizer steps: one optimizer
+    # step happens every GRAD_ACCUM micro-batches (e.g. 3 epochs x 88
+    # micro-batches = 264 micro-batches ~ 132 optimizer steps).
+    accum_batches: list[list[tuple[list[int], list[int]]]] = [
+        [examples[i] for i in order[start : start + BATCH_SIZE]]
+        for start in range(0, len(order), BATCH_SIZE)
+    ]
+
+    def optimizer_step() -> None:
+        torch.nn.utils.clip_grad_norm_(
+            (p for p in peft_model.parameters() if p.requires_grad), 1.0
+        )
+        optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
 
     step = 0
     for epoch in range(EPOCHS):
@@ -105,11 +116,7 @@ def train(
                 raise RuntimeError(f"non-finite loss at step {step}: {loss.item()}")
             loss.backward()
             if (step + 1) % GRAD_ACCUM == 0:
-                torch.nn.utils.clip_grad_norm_(
-                    (p for p in peft_model.parameters() if p.requires_grad), 1.0
-                )
-                optimizer.step()
-                optimizer.zero_grad(set_to_none=True)
+                optimizer_step()
             if step % LOG_EVERY == 0:
                 print(f"step {step:>5} | epoch {epoch} | loss {loss.item() * GRAD_ACCUM:.4f}")
                 steps.append(step)
@@ -117,6 +124,10 @@ def train(
             step += 1
             if max_steps is not None and step >= max_steps:
                 break
+
+    if step % GRAD_ACCUM != 0:
+        # flush leftover accumulated gradients (tail micro-batches)
+        optimizer_step()
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
