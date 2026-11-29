@@ -1,6 +1,10 @@
 import pytest
 import torch
 
+pytest.importorskip("peft")
+pytest.importorskip("transformers")
+pytest.importorskip("bitsandbytes")
+
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 
 

@@ -1,7 +1,13 @@
 import json
 from pathlib import Path
 
-from lora.evaluate_lora import run_eval
+import pytest
+
+pytest.importorskip("peft")
+pytest.importorskip("transformers")
+pytest.importorskip("bitsandbytes")
+
+from lora.evaluate_lora import run_eval  # noqa: E402
 
 
 def test_run_eval_returns_both_phases(monkeypatch, tmp_path):
@@ -18,9 +24,13 @@ def test_run_eval_returns_both_phases(monkeypatch, tmp_path):
         def to(self, device):
             return self
 
-    monkeypatch.setattr(
-        "lora.evaluate_lora.load_base_model", lambda device="cuda": FakeModel()
-    )
+    devices = []
+
+    def fake_load_base_model(device="cuda"):
+        devices.append(device)
+        return FakeModel()
+
+    monkeypatch.setattr("lora.evaluate_lora.load_base_model", fake_load_base_model)
     monkeypatch.setattr("lora.evaluate_lora.load_tokenizer", lambda: object())
 
     result = run_eval(adapter_dir=None, questions=["Q1", "Q2", "Q3"])
@@ -29,6 +39,7 @@ def test_run_eval_returns_both_phases(monkeypatch, tmp_path):
     assert result["before"]["n"] == 3 and result["after"]["n"] == 3
     assert result["before"] is result["after"]  # no adapter → single evaluation reused
     assert len(calls) == 1
+    assert len(devices) == 1  # device is passed through to load_base_model
 
 
 def test_main_writes_results_json(monkeypatch, tmp_path):

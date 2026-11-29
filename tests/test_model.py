@@ -78,7 +78,7 @@ def test_cached_next_token_logits_match_uncached_logits():
 
 
 def test_model_source_does_not_use_forbidden_attention_helpers():
-    source = Path("model.py").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parent.parent / "model.py").read_text(encoding="utf-8")
 
     for forbidden in (
         "nn.Transformer",

@@ -1,6 +1,12 @@
 import json
 
-from lora.qlora import BASE_MODEL_ID
+import pytest
+
+pytest.importorskip("peft")
+pytest.importorskip("transformers")
+pytest.importorskip("bitsandbytes")
+
+from lora.qlora import BASE_MODEL_ID  # noqa: E402
 
 
 def test_build_example_masks_prompt_and_covers_answer():
@@ -8,7 +14,10 @@ def test_build_example_masks_prompt_and_covers_answer():
 
     from lora.train_lora import build_example
 
-    tok = AutoTokenizer.from_pretrained(BASE_MODEL_ID)
+    try:
+        tok = AutoTokenizer.from_pretrained(BASE_MODEL_ID)
+    except OSError as exc:  # no network / tokenizer not cached
+        pytest.skip(f"Qwen tokenizer unavailable: {exc}")
     pair = {"messages": [
         {"role": "user", "content": "Attention là gì?"},
         {"role": "assistant", "content": json.dumps(

@@ -73,12 +73,18 @@ def test_score_responses_aggregates():
 def test_evaluate_model_accepts_real_tokenizer_prompt(tmp_path):
     """apply_chat_template returns BatchEncoding on fast tokenizers; the
     generation path must feed generate() a plain input_ids tensor."""
+    import pytest
     import torch
+
+    pytest.importorskip("transformers")
     from transformers import AutoTokenizer
 
     from lora.format_metric import evaluate_model
 
-    tok = AutoTokenizer.from_pretrained("Qwen/Qwen3.5-0.8B")
+    try:
+        tok = AutoTokenizer.from_pretrained("Qwen/Qwen3.5-0.8B")
+    except OSError as exc:  # no network / tokenizer not cached
+        pytest.skip(f"Qwen tokenizer unavailable: {exc}")
 
     class FakeModel:
         def eval(self):
