@@ -187,7 +187,7 @@ The benchmark excludes checkpoint loading and tokenization. It runs one warmup a
 - unknown characters (Vietnamese diacritics, emoji) are dropped from the prompt instead of crashing the 65-character vocabulary;
 - prompts longer than the context keep their tail (reserved 32 slots);
 - an empty sanitized prompt falls back to `ROMEO:`;
-- `ensure_checkpoint()` downloads the checkpoint from the Hub when missing.
+- `ensure_checkpoint()` downloads the checkpoint from the Hub when missing. Set `MINIGPT_CHECKPOINT_REVISION` to a commit hash (or tag) to pin the downloaded revision; unset, the repo's default branch is used. Checkpoints are loaded with `torch.load(weights_only=True)`, so only tensors and plain Python types are accepted.
 
 Run locally:
 
@@ -246,7 +246,7 @@ The exact values vary by machine; the command records the conditions in its JSON
 
 ```bash
 pip install -r requirements-lora.txt  # peft, transformers, bitsandbytes (CUDA only)
-python -m lora.train_lora            # ~263 steps, RTX 5060, loss 3.05 → 0.54
+python -m lora.train_lora            # 264 micro-batches (~132 optimizer steps), RTX 5060, loss 3.05 → 0.54
 python -m lora.evaluate_lora         # before/after on 30 held-out questions
 ```
 
@@ -257,7 +257,7 @@ Measured (greedy decoding, same 30 held-out questions; the questions are new, bu
 | Base 4-bit (before) | 30 | 0 | 0 | 0.00% |
 | + LoRA adapter (after) | 30 | 28 | 28 | **93.33%** |
 
-- Adapter: r=16, α=32, dropout 0.05, targets q/k/v/o_proj — **1,081,344 trainable of 753,474,368 params (0.14%)**, ~13 MB on disk vs ~600 MB base. The base weights are untouched: the adapter is the whole behavioral delta.
+- Adapter: r=16, α=32, dropout 0.05, targets q/k/v/o_proj — **1,081,344 trainable of 753,474,368 params (0.14%)**, ~4.3 MB on disk (1,081,344 fp32 params) vs ~600 MB base. The base weights are untouched: the adapter is the whole behavioral delta.
 - Before: model answers in free-form markdown prose (typical instruct style). After: compact Vietnamese JSON with exactly the three keys.
 - The 2 remaining failures are instructive: one degenerates into a repetition loop inside `reason`; one switches to English — format learned ≠ fluency guaranteed on every phrasing.
 
@@ -303,4 +303,9 @@ The final verified suite has 82 tests covering tokenizer/data validation, shapes
 - Learned positional embeddings are used first; RoPE is a follow-up comparison.
 - Training the BPE tokenizers on Vietnamese data (instead of ASCII-only Shakespeare) is a follow-up experiment; the comparison script already shows the failure mode.
 - LoRA/QLoRA fine-tuning: done for `Qwen3.5-0.8B` (see "LoRA/QLoRA exercise"); merging the adapter into a GGUF for Ollama serving is a possible follow-up.
+- LoRA dataset: `lora/data/train.jsonl` has 350 rows but only about 107 unique question/answer pairs (padded by duplication), so training sees repeats and the held-out eval questions share topics with training.
+- LoRA eval topic mappings between eval questions and reference answers are imperfect in places; the 93.33% figure measures JSON format compliance, not answer correctness.
+- LoRA training masks the loss to the assistant answer, but the mask after the answer (terminator and trailing template tokens) has not been verified against the Qwen3.5 chat template.
+- LoRA targets `q/k/v/o_proj`; whether this covers all attention layers of Qwen3.5 (which may mix other layer types) has not been verified.
+- `max_steps` / "264 steps" in LoRA training count micro-batches (batch 4); with grad-accum 2 that is about 132 optimizer steps.
 - Integration with `chatbot-cli` is intentionally deferred until the internals project is complete.
