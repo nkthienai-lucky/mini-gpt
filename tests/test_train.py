@@ -1,11 +1,13 @@
 from pathlib import Path
 
+import pytest
 import torch
 
 from checkpoint import load_checkpoint, save_checkpoint
 from config import Config
 from data import CharTokenizer, TextDataset, get_batch
 from model import MiniGPT
+import train
 from train import estimate_loss, train_model
 
 
@@ -52,7 +54,7 @@ def test_training_saves_latest_and_best_checkpoints(tmp_path: Path):
     _, _, latest = load_checkpoint(tmp_path / "latest.pt", torch.device("cpu"))
     _, _, best = load_checkpoint(tmp_path / "best.pt", torch.device("cpu"))
     assert latest["step"] == 10
-    assert best["metrics"]["best_step"] in {0.0, 5.0, 9.0}
+    assert best["metrics"]["best_step"] in {0.0, 5.0, 10.0}
     assert best["metrics"]["best_val_loss"] == min(best["metrics"]["val_loss"])
 
 
@@ -102,3 +104,44 @@ def test_checkpoint_loads_with_explicit_cpu_map_location(tmp_path: Path):
     restored, _, _ = load_checkpoint(path, torch.device("cpu"))
 
     assert next(restored.parameters()).device == torch.device("cpu")
+
+
+def test_final_evaluation_reflects_saved_weights(tmp_path: Path, monkeypatch):
+    data_path = tmp_path / "input.txt"
+    data_path.write_text("abcd" * 40, encoding="utf-8")
+    checkpoint_path = tmp_path / "run.pt"
+    evaluated_states = []
+
+    def recording_estimate_loss(model, dataset, config):
+        evaluated_states.append(
+            {name: tensor.detach().clone() for name, tensor in model.state_dict().items()}
+        )
+        return estimate_loss(model, dataset, config)
+
+    monkeypatch.setattr(train, "estimate_loss", recording_estimate_loss)
+    metrics = train_model(
+        tiny_config(max_steps=10, eval_interval=5), data_path, checkpoint_path
+    )
+
+    # Evaluations run after 0, 5 and 10 optimizer updates: the last one sees
+    # exactly the weights written to the final checkpoint.
+    assert metrics["steps"] == [0.0, 5.0, 10.0]
+    payload = torch.load(checkpoint_path, weights_only=True)
+    assert payload["step"] == 10
+    saved = payload["model_state_dict"]
+    assert all(torch.equal(evaluated_states[-1][name], saved[name]) for name in saved)
+    assert not all(
+        torch.equal(evaluated_states[-2][name], saved[name]) for name in saved
+    )
+
+
+def test_final_eval_is_not_duplicated_when_max_steps_hits_interval(tmp_path: Path):
+    data_path = tmp_path / "input.txt"
+    data_path.write_text("abcd" * 40, encoding="utf-8")
+
+    metrics = train_model(
+        tiny_config(max_steps=7, eval_interval=5), data_path, tmp_path / "run.pt"
+    )
+
+    assert metrics["steps"] == [0.0, 5.0, 7.0]
+

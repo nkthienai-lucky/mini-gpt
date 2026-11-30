@@ -107,6 +107,8 @@ Verified CPU evaluation log for that run:
 | 10 | 3.5020 | 3.5188 |
 | 19 | 3.2459 | 3.2572 |
 
+(Recorded before the final-evaluation fix: the last row was evaluated before the 20th update. Current code logs the final evaluation as step `20`, measured on the saved weights, so a re-run shows a slightly different last row.)
+
 A short continuation generated from `checkpoints/smoke.pt` with prompt `To `, greedy decoding, and 32 new tokens was:
 
 ```text
@@ -133,7 +135,9 @@ Selected milestones (train/validation loss):
 | 4000 | 1.4208 | 1.6275 |
 | 4999 | 1.3981 | 1.6114 |
 
-Best validation loss `1.6075` at step 4,500 (saved as `checkpoints/best.pt`). Cosine decay is fully exhausted by the end of the schedule.
+Best validation loss `1.6075` at step 4,750 (saved as `checkpoints/best.pt`; the checkpoint metadata records `best_step=4750`). Cosine decay is fully exhausted by the end of the schedule.
+
+Note on the last row: this run was trained before the final-evaluation fix in `train.py`, so the `4999` row was measured *before* the 5,000th optimizer update and the saved final weights (`shakespeare.pt`, step 5,000, the checkpoint published on the Hub) were never evaluated during training. Re-evaluating the published checkpoint on CPU afterwards (`estimate_loss`, seed 1337, `eval_iters=500`) gives train `1.3910` / validation `1.6110`, so the table is still representative. Current code evaluates once more after the last update and logs it as step `max_steps` (a re-run would show `5000`, not `4999`).
 
 Sample from `checkpoints/shakespeare.pt` (prompt `ROMEO:`, temperature 0.8, top-k 50, seed 1337):
 
