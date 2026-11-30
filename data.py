@@ -1,40 +1,23 @@
 """Character-level dataset and batch utilities for Mini-GPT."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 import torch
 
+from tokenizer import CharVocab
 
-class CharTokenizer:
-    """A deterministic character-to-integer tokenizer."""
 
-    def __init__(self, stoi: dict[str, int]) -> None:
-        self.stoi = dict(stoi)
-        self.itos = {index: char for char, index in self.stoi.items()}
-
-    @classmethod
-    def from_text(cls, text: str) -> "CharTokenizer":
-        if len(text) < 2:
-            raise ValueError("text must contain at least two characters")
-        return cls({char: index for index, char in enumerate(sorted(set(text)))})
-
-    @property
-    def vocab_size(self) -> int:
-        return len(self.stoi)
+class CharTokenizer(CharVocab):
+    """A deterministic character-to-integer tokenizer that returns torch tensors."""
 
     def encode(self, text: str) -> torch.Tensor:
-        unknown = sorted(set(text) - self.stoi.keys())
-        if unknown:
-            raise ValueError(f"text contains unknown characters: {unknown!r}")
-        return torch.tensor([self.stoi[char] for char in text], dtype=torch.long)
+        return torch.tensor(self.encode_ids(text), dtype=torch.long)
 
-    def decode(self, ids: torch.Tensor | list[int]) -> str:
+    def decode(self, ids: torch.Tensor | Iterable[int]) -> str:
         values = ids.tolist() if isinstance(ids, torch.Tensor) else ids
-        try:
-            return "".join(self.itos[int(index)] for index in values)
-        except KeyError as exc:
-            raise ValueError(f"unknown token id: {exc.args[0]}") from exc
+        return super().decode(values)
 
 
 @dataclass(frozen=True)
