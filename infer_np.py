@@ -7,16 +7,25 @@ exactly; linear weights are stored ``(out_features, in_features)``.
 
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import math
+import zipfile
 from collections.abc import Mapping, Sequence
-from typing import TypeAlias
+from pathlib import Path
+from typing import Any, TypeAlias
 
 import numpy as np
 
 from config import Config
+from tokenizer import CharVocab
 
 
 KVCache: TypeAlias = list[tuple[np.ndarray, np.ndarray]]
+
+WEIGHTS_FORMAT_VERSION = 1
+_META_KEY = "meta"
 
 LAYER_NORM_EPS = 1e-5
 _MASK_VALUE = np.finfo(np.float32).min
@@ -265,3 +274,111 @@ class NumpyMiniGPT:
             logits, _ = self.forward(output)
             output.append(sample_next(logits[-1], temperature, top_k, rng))
         return output
+
+
+def save_weights(
+    path: Path,
+    params: Mapping[str, np.ndarray],
+    config: Config,
+    vocab: CharVocab,
+    *,
+    step: int,
+    metrics: dict[str, Any],
+    source_revision: str,
+    source_sha256: str,
+) -> str:
+    """Write a pickle-free ``.npz`` and return the SHA-256 of the written file.
+
+    Tensors are stored as float32 under their torch ``state_dict`` names; all
+    metadata is one JSON string in the 0-d unicode array ``meta``.
+    """
+    if _META_KEY in params:
+        raise ValueError(f"parameter name {_META_KEY!r} is reserved")
+    meta = {
+        "format_version": WEIGHTS_FORMAT_VERSION,
+        "config": dict(vars(config)),
+        "vocab_size": vocab.vocab_size,
+        "stoi": vocab.stoi,
+        "step": step,
+        "metrics": metrics,
+        "source_revision": source_revision,
+        "source_sha256": source_sha256,
+    }
+    arrays = {
+        name: np.ascontiguousarray(tensor, dtype=np.float32)
+        for name, tensor in params.items()
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Write via a file object so numpy does not append ".npz" to the name.
+    with path.open("wb") as handle:
+        np.savez(handle, **{_META_KEY: np.array(json.dumps(meta))}, **arrays)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def load_weights(
+    path: Path,
+    expected_sha256: str | None = None,
+) -> tuple[NumpyMiniGPT, CharVocab, dict[str, Any]]:
+    """Load and fully validate a ``.npz`` written by :func:`save_weights`.
+
+    The whole file is read and checked on call (pickle disabled), so a bad
+    file fails at startup rather than on the first request. Raises
+    ``FileNotFoundError`` for a missing file and ``ValueError`` for a hash
+    mismatch, a corrupt archive, non-float32 tensors, an unsupported
+    ``format_version`` or an inconsistent vocabulary.
+    """
+    path = Path(path)
+    raw = path.read_bytes()  # FileNotFoundError propagates.
+    actual = hashlib.sha256(raw).hexdigest()
+    if expected_sha256 is not None and actual != expected_sha256.lower():
+        raise ValueError(
+            f"weights file {path} has sha256 {actual}, expected {expected_sha256}"
+        )
+    try:
+        with np.load(io.BytesIO(raw), allow_pickle=False) as archive:
+            if _META_KEY not in archive.files:
+                raise ValueError(f"weights file {path} has no {_META_KEY!r} entry")
+            meta_array = archive[_META_KEY]
+            if meta_array.ndim != 0 or meta_array.dtype.kind != "U":
+                raise ValueError(f"{_META_KEY!r} in {path} must be a 0-d string array")
+            params: dict[str, np.ndarray] = {}
+            for name in archive.files:
+                if name == _META_KEY:
+                    continue
+                tensor = archive[name]
+                if tensor.dtype != np.float32:
+                    raise ValueError(
+                        f"tensor {name!r} in {path} has dtype {tensor.dtype}, "
+                        "expected float32"
+                    )
+                params[name] = tensor
+    except (zipfile.BadZipFile, OSError, EOFError) as exc:
+        raise ValueError(f"weights file {path} is not a valid .npz archive: {exc}") from exc
+
+    try:
+        meta = json.loads(str(meta_array))
+        version = meta["format_version"]
+        if version != WEIGHTS_FORMAT_VERSION:
+            raise ValueError(
+                f"unsupported weights format_version {version!r}, "
+                f"expected {WEIGHTS_FORMAT_VERSION}"
+            )
+        config = Config(**meta["config"])
+        stoi = {str(char): int(index) for char, index in meta["stoi"].items()}
+        vocab_size = int(meta["vocab_size"])
+        if vocab_size != len(stoi):
+            raise ValueError(
+                f"vocab_size {vocab_size} does not match stoi with {len(stoi)} entries"
+            )
+        metadata = {
+            "step": int(meta["step"]),
+            "metrics": dict(meta["metrics"]),
+            "config": config,
+            "source_revision": str(meta["source_revision"]),
+            "source_sha256": str(meta["source_sha256"]),
+        }
+    except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"malformed metadata in weights file {path}: {exc!r}") from exc
+
+    model = NumpyMiniGPT(params, config, vocab_size)
+    return model, CharVocab(stoi), metadata
