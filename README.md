@@ -324,7 +324,7 @@ Or run only tests:
 pytest -q
 ```
 
-The final verified suite has 93 tests (LoRA tests skip without peft/transformers/bitsandbytes or CUDA) covering tokenizer/data validation, shapes and gradients, causal masking, cache equivalence, overfit/loss reduction, checkpoint portability, deterministic generation, context overflow, benchmark metadata, CLI context budget, and web-demo sanitization/input-normalization/hub-fetch behavior.
+The final verified suite has 106 tests (LoRA tests skip without peft/transformers/bitsandbytes or CUDA) covering tokenizer/data validation, shapes and gradients, causal masking, cache equivalence, overfit/loss reduction, checkpoint portability, deterministic generation, context overflow, benchmark metadata, CLI context budget, and web-demo sanitization/input-normalization/hub-fetch behavior.
 
 ## Limitations and follow-up backlog
 
