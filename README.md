@@ -56,6 +56,7 @@ mini-gpt/
 ├── gradio_components.py  # LenientSlider: API-safe slider preprocessing
 ├── render.yaml     # Render free deploy config
 ├── data/input.txt  # tiny Shakespeare baseline corpus
+├── notebooks/       # attention_explained.ipynb (Vietnamese walkthrough)
 ├── tests/           # data, model, training, checkpoint, sampling, web tests
 └── scripts/         # smoke, tokenizer comparison, hub publish, e2e check
 ```
@@ -289,6 +290,17 @@ after:  {"answer": "Self-attention là cơ chế quan trọng trong RNN và tran
 ```
 
 Training notes: assistant-only loss masking (prompt tokens labeled −100); 3 epochs, batch 4 × grad-accum 2, AdamW lr 1e-4, ~6 min wall-clock. Two `apply_chat_template` pitfalls were hit and fixed with regression tests: with fast tokenizers `tokenize=True` returns Encoding lists / `BatchEncoding`, not plain id tensors — always render the template as a string and `.encode()` it, or take `.input_ids` explicitly (`lora/train_lora.py`, `lora/format_metric.py`).
+
+## Notebook: Attention explained by code
+
+[`notebooks/attention_explained.ipynb`](notebooks/attention_explained.ipynb) walks through causal multi-head self-attention step by step, in Vietnamese, using the repo's own `model.py` and the real 5,000-step checkpoint fetched with `webapp.ensure_checkpoint()` (pinned Hub revision; falls back to random weights offline). It covers Q/K/V projection, head split/merge, scaled dot-product scores and the `√D` variance argument, the causal mask, softmax, the weighted sum, an `assert_close` of the manual implementation against `CausalSelfAttention` and of a full manual forward pass against `model(idx)` logits, attention heatmaps for all 16 heads on a real prompt (layer 0 averages the prefix, layer 1 looks at the previous characters, a layer-2 head points at the first character of the current word, another sinks onto the `\n` after `ROMEO:`), an O(n²) size/timing table, and KV-cache equivalence checks (incremental logits and greedy generation with/without cache).
+
+The committed notebook is executed, so outputs are visible on GitHub. To re-run it:
+
+```bash
+python -m pip install -r requirements-notebook.txt   # jupyter + matplotlib, not needed for the demo
+jupyter nbconvert --to notebook --execute --inplace notebooks/attention_explained.ipynb
+```
 
 ## Why attention is O(n²)
 
