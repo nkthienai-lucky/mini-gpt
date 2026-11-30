@@ -1,4 +1,4 @@
-"""Framework-free generation logic for the web demo."""
+"""Framework-free generation logic for the web demo (numpy, no torch)."""
 
 from __future__ import annotations
 
@@ -6,42 +6,41 @@ import math
 import os
 from pathlib import Path
 
-import torch
+import numpy as np
 
-from data import CharTokenizer
-from model import MiniGPT
+# Re-exported for backward compatibility: Render's build command runs
+# ``from webapp import ensure_checkpoint`` and notebooks import HF_REVISION.
+from hub import HF_REVISION, ensure_checkpoint, resolve_checkpoint  # noqa: F401
+from infer_np import NumpyMiniGPT
+from tokenizer import CharVocab
 
 DEFAULT_PROMPT = "ROMEO:"
-DEFAULT_CHECKPOINT = Path(__file__).resolve().parent / "checkpoints" / "shakespeare.pt"
+DEFAULT_WEIGHTS = (
+    Path(__file__).resolve().parent / "weights" / "shakespeare-step5000.npz"
+)
+# SHA-256 of the committed weights file; verified at startup by load_weights.
+WEIGHTS_SHA256 = "8b560b22dce7cda2f0e24a3d1b245f1650f87afc716872317780aba7368bd1b6"
 DEFAULT_RESERVED = 32
 DEFAULT_SEED = 1337
 DEFAULT_TEMPERATURE = 0.8
 MAX_TEMPERATURE = 2.0
+# Temperatures below this are treated as greedy: dividing logits by a tiny
+# positive value (e.g. 1e-40) overflows float32 to inf/NaN.
+MIN_TEMPERATURE = 1e-6
 # Raw prompt characters kept before sanitizing; far above any useful prompt
 # for a 128-token context, but bounds the per-request work on a public API.
 MAX_PROMPT_CHARS = 4096
-HF_REPO_ID = "Thienpkae/mini-gpt-shakespeare"
-HF_FILENAME = "shakespeare.pt"
-# Hub commit of the verified 5,000-step checkpoint (step 5000, best val loss
-# 1.6075, greedy "ROMEO:" -> "I will not the sent of the sent of the seems").
-# Pinned so a later push to the Hub repo cannot silently change the demo.
-# MINIGPT_CHECKPOINT_REVISION overrides it (use "main" to follow the branch).
-HF_REVISION = "d33c672c8dd52af308b1421f4dfef32157cdeba8"
 
 
-def hf_hub_download(
-    repo_id: str, filename: str, local_dir: Path, revision: str | None = None
-) -> Path:  # pragma: no cover - thin wrapper
-    from huggingface_hub import hf_hub_download as _download
-
-    return Path(
-        _download(
-            repo_id=repo_id, filename=filename, local_dir=local_dir, revision=revision
-        )
-    )
+def resolve_weights() -> tuple[Path, str | None]:
+    """Weights file and expected SHA-256 (``None`` when overridden by env)."""
+    override = os.environ.get("MINIGPT_WEIGHTS")
+    if override:
+        return Path(override), None
+    return DEFAULT_WEIGHTS, WEIGHTS_SHA256
 
 
-def sanitize_prompt(tokenizer: CharTokenizer, prompt: str) -> str:
+def sanitize_prompt(tokenizer: CharVocab, prompt: str) -> str:
     """Drop every character the character-level vocabulary cannot encode."""
     return "".join(char for char in prompt if char in tokenizer.stoi)
 
@@ -70,7 +69,7 @@ def normalize_inputs(
 
     The Gradio ``/generate`` endpoint is public: callers can send floats
     (``8.5``), ``null`` (a cleared Seed box), NaN or huge integers, which
-    would otherwise crash ``range``/``torch.topk``/``manual_seed``.
+    would otherwise crash ``range``/``top_k``/``default_rng``.
     """
     text = prompt if isinstance(prompt, str) else ""
     text = text[-MAX_PROMPT_CHARS:]
@@ -84,6 +83,8 @@ def normalize_inputs(
 
     tokens = max(int(as_float(max_new_tokens, 0.0)), 0)
     temp = min(max(as_float(temperature, DEFAULT_TEMPERATURE), 0.0), MAX_TEMPERATURE)
+    if temp < MIN_TEMPERATURE:
+        temp = 0.0
     k = int(as_float(top_k, 0.0))
     seed_value = (
         int(seed) if isinstance(seed, int) else int(as_float(seed, DEFAULT_SEED))
@@ -92,8 +93,8 @@ def normalize_inputs(
 
 
 def generate_demo(
-    model: MiniGPT,
-    tokenizer: CharTokenizer,
+    model: NumpyMiniGPT,
+    tokenizer: CharVocab,
     prompt: str,
     max_new_tokens: int,
     temperature: float,
@@ -111,43 +112,12 @@ def generate_demo(
         cleaned = DEFAULT_PROMPT
     cleaned = fit_to_context(cleaned, block_size)
     budget = min(max_new_tokens, available_new_tokens(len(cleaned), block_size))
-    prompt_ids = tokenizer.encode(cleaned).unsqueeze(0)
-    generator = torch.Generator(device=prompt_ids.device).manual_seed(seed)
     generated = model.generate(
-        prompt_ids,
+        tokenizer.encode_ids(cleaned),
         max_new_tokens=budget,
         temperature=temperature,
         top_k=top_k,
         use_kv_cache=use_kv_cache,
-        generator=generator,
+        rng=np.random.default_rng(seed),
     )
-    return tokenizer.decode(generated[0])
-
-
-def resolve_checkpoint() -> Path:
-    """Resolve the demo checkpoint: env override first, then the repo default."""
-    override = os.environ.get("MINIGPT_CHECKPOINT")
-    if override:
-        return Path(override)
-    return DEFAULT_CHECKPOINT
-
-
-def resolve_revision() -> str:
-    """Hub revision to download: env override first, then the pinned commit."""
-    return os.environ.get("MINIGPT_CHECKPOINT_REVISION") or HF_REVISION
-
-
-def ensure_checkpoint(path: Path | None = None) -> Path:
-    """Return a readable checkpoint path, downloading from the HF Hub if missing."""
-    path = path or resolve_checkpoint()
-    if path.is_file():
-        return path
-    downloaded = hf_hub_download(
-        HF_REPO_ID,
-        HF_FILENAME,
-        path.parent,
-        revision=resolve_revision(),
-    )
-    if not downloaded.is_file():
-        raise FileNotFoundError(f"checkpoint not found locally or on the Hub: {path}")
-    return downloaded
+    return tokenizer.decode(generated)

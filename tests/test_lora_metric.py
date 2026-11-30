@@ -74,8 +74,8 @@ def test_evaluate_model_accepts_real_tokenizer_prompt(tmp_path):
     """apply_chat_template returns BatchEncoding on fast tokenizers; the
     generation path must feed generate() a plain input_ids tensor."""
     import pytest
-    import torch
 
+    torch = pytest.importorskip("torch")
     pytest.importorskip("transformers")
     from transformers import AutoTokenizer
 

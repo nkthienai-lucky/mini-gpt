@@ -10,17 +10,16 @@ this file directly and serves the Gradio interface on port 7860.
 from __future__ import annotations
 
 import gradio as gr
-import torch
 
-from checkpoint import load_checkpoint
 from gradio_components import LenientSlider
-from webapp import DEFAULT_PROMPT, ensure_checkpoint, generate_demo
+from infer_np import load_weights
+from webapp import DEFAULT_PROMPT, generate_demo, resolve_weights
 
 
 def build_demo() -> gr.Blocks:
-    model, tokenizer, metadata = load_checkpoint(
-        ensure_checkpoint(), torch.device("cpu")
-    )
+    # Fails at startup (missing file, hash mismatch, corrupt archive), not on
+    # the first request.
+    model, tokenizer, metadata = load_weights(*resolve_weights())
     config = metadata["config"]
     metrics = metadata.get("metrics", {})
     best_val = metrics.get("best_val_loss") or metrics.get("val_loss")
