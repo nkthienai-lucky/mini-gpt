@@ -53,6 +53,7 @@ mini-gpt/
 ├── sample.py       # generation and benchmark CLI
 ├── webapp.py       # framework-free web demo logic (sanitization, hub fetch)
 ├── app.py          # Gradio interface served on Render
+├── gradio_components.py  # LenientSlider: API-safe slider preprocessing
 ├── render.yaml     # Render free deploy config
 ├── data/input.txt  # tiny Shakespeare baseline corpus
 ├── tests/           # data, model, training, checkpoint, sampling, web tests
@@ -191,7 +192,7 @@ The benchmark excludes checkpoint loading and tokenization. It runs one warmup a
 - unknown characters (Vietnamese diacritics, emoji) are dropped from the prompt instead of crashing the 65-character vocabulary;
 - prompts longer than the context keep their tail (reserved 32 slots);
 - an empty sanitized prompt falls back to `ROMEO:`;
-- raw `/generate` API values are normalized before generation (prompt capped to its last 4,096 characters, float/negative token counts and top-k coerced, a cleared/`null` or out-of-range seed replaced, temperature clamped to `[0, 2]`), so malformed requests return text instead of a server error;
+- raw `/generate` API values are normalized before generation (prompt capped to its last 4,096 characters, float/negative token counts and top-k coerced, a cleared/`null` or out-of-range seed replaced, temperature clamped to `[0, 2]`), so malformed requests return text instead of a server error; the sliders are `gradio_components.LenientSlider`, because a stock `gr.Slider` rejects `null`/out-of-range API values (e.g. `top_k=None` from `gradio_client`) before the handler runs — they now pass `null` through to the normalization above and clamp numbers to the slider range;
 - `ensure_checkpoint()` downloads the checkpoint from the Hub when missing, pinned by default to Hub commit `d33c672c8dd52af308b1421f4dfef32157cdeba8` (`webapp.HF_REVISION`), so a later push to the Hub repo cannot silently change the demo. `MINIGPT_CHECKPOINT_REVISION` overrides it (another commit hash, a tag, or `main` to follow the branch). An existing local file is used as-is, without checking its revision. Checkpoints are loaded with `torch.load(weights_only=True)`, so only tensors and plain Python types are accepted.
 
 Run locally:
