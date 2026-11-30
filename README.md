@@ -192,7 +192,7 @@ The benchmark excludes checkpoint loading and tokenization. It runs one warmup a
 - prompts longer than the context keep their tail (reserved 32 slots);
 - an empty sanitized prompt falls back to `ROMEO:`;
 - raw `/generate` API values are normalized before generation (prompt capped to its last 4,096 characters, float/negative token counts and top-k coerced, a cleared/`null` or out-of-range seed replaced, temperature clamped to `[0, 2]`), so malformed requests return text instead of a server error;
-- `ensure_checkpoint()` downloads the checkpoint from the Hub when missing. Set `MINIGPT_CHECKPOINT_REVISION` to a commit hash (or tag) to pin the downloaded revision; unset, the repo's default branch is used. Checkpoints are loaded with `torch.load(weights_only=True)`, so only tensors and plain Python types are accepted.
+- `ensure_checkpoint()` downloads the checkpoint from the Hub when missing, pinned by default to Hub commit `d33c672c8dd52af308b1421f4dfef32157cdeba8` (`webapp.HF_REVISION`), so a later push to the Hub repo cannot silently change the demo. `MINIGPT_CHECKPOINT_REVISION` overrides it (another commit hash, a tag, or `main` to follow the branch). An existing local file is used as-is, without checking its revision. Checkpoints are loaded with `torch.load(weights_only=True)`, so only tensors and plain Python types are accepted.
 
 Run locally:
 
@@ -220,6 +220,15 @@ Deploy steps (manual Web Service flow — the manual form does not read `render.
 3. Wait for the build (installs CPU torch, downloads the checkpoint once) → take the public URL.
 
 Verified in production: root HTTP 200; `/generate` API greedy output matches local (`ROMEO:` → `I will not the sent of the sent of the seems...`); Vietnamese+emoji prompts sanitize to the 65-char vocabulary without crashing; no-KV-cache mode works.
+
+Bumping the checkpoint revision (after uploading a new `shakespeare.pt` with `scripts/publish_checkpoint.py`):
+
+1. Read the new commit: `curl -s https://huggingface.co/api/models/Thienpkae/mini-gpt-shakespeare | python -c "import json,sys; print(json.load(sys.stdin)['sha'])"`.
+2. Verify that exact revision before pinning it: `MINIGPT_CHECKPOINT=/tmp/check/shakespeare.pt MINIGPT_CHECKPOINT_REVISION=<sha> python -c "from webapp import ensure_checkpoint; print(ensure_checkpoint())"`, then `python sample.py --checkpoint /tmp/check/shakespeare.pt --prompt "ROMEO:" --temperature 0 --device cpu`.
+3. Replace the sha in **both** `webapp.py` (`HF_REVISION`) and `render.yaml` (`MINIGPT_CHECKPOINT_REVISION`); `tests/test_webapp.py` fails if they disagree. The code default is what matters for the existing Render service, because `render.yaml` envVars are only read by Blueprints; if `MINIGPT_CHECKPOINT_REVISION` is set in the Render dashboard, update or delete it there too.
+4. Push to `main`; Render rebuilds and downloads the new revision.
+
+Pinned revision verified 2026-11-30: `d33c672c` holds `shakespeare.pt` (SHA-256 `9069cede13d2bd0165e71970c59ad5490feb6d609ee488f1f7f81ae97d4d570f`, step 5000, best val loss 1.6075); greedy `ROMEO:` output matches the production output above.
 
 HF Spaces note: creating a Gradio Space returned `402 Payment Required` on the free tier (2026) — free accounts get **static** Spaces only, which cannot run this Python app; Render free is the working alternative.
 

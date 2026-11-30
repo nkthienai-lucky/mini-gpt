@@ -78,6 +78,41 @@ def test_ensure_checkpoint_passes_revision_env(tmp_path, monkeypatch):
     assert seen["revision"] == "abc123"
 
 
+def test_ensure_checkpoint_pins_hub_revision_by_default(tmp_path, monkeypatch):
+    from webapp import HF_REVISION, ensure_checkpoint
+
+    local = tmp_path / "shakespeare.pt"
+    downloaded = tmp_path / "hub" / "shakespeare.pt"
+    downloaded.parent.mkdir()
+    downloaded.write_bytes(b"checkpoint")
+    seen = {}
+
+    def fake_download(repo_id, filename, local_dir, revision=None):
+        seen["revision"] = revision
+        return downloaded
+
+    monkeypatch.setattr("webapp.hf_hub_download", fake_download)
+    monkeypatch.delenv("MINIGPT_CHECKPOINT_REVISION", raising=False)
+    ensure_checkpoint(local)
+    assert seen["revision"] == HF_REVISION
+    assert len(HF_REVISION) == 40 and int(HF_REVISION, 16) >= 0
+
+    seen.clear()
+    monkeypatch.setenv("MINIGPT_CHECKPOINT_REVISION", "")
+    ensure_checkpoint(local)
+    assert seen["revision"] == HF_REVISION
+
+
+def test_render_yaml_pins_the_same_revision_as_the_code():
+    from pathlib import Path
+
+    from webapp import HF_REVISION
+
+    text = (Path(__file__).resolve().parents[1] / "render.yaml").read_text()
+    assert "MINIGPT_CHECKPOINT_REVISION" in text
+    assert HF_REVISION in text
+
+
 def test_fit_to_context_truncates_long_prompts_to_the_tail():
     prompt = "abcdefghij" * 30
 
