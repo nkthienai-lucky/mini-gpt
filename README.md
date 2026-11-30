@@ -255,7 +255,10 @@ Measured (greedy decoding, same 30 held-out questions; the questions are new, bu
 | Phase | n | parse_ok | schema_ok | schema_rate |
 |---|---:|---:|---:|---:|
 | Base 4-bit (before) | 30 | 0 | 0 | 0.00% |
-| + LoRA adapter (after) | 30 | 28 | 28 | **93.33%** |
+| + LoRA adapter (after), original run | 30 | 28 | 28 | **93.33%** |
+| + LoRA adapter (after), re-measured 2026-11-30 | 30 | 27 | 27 | **90.00%** |
+
+The re-measurement used torch 2.15 / transformers 5.24 / peft 0.22 / bitsandbytes 0.50 on an RTX 5060. Training the pre-fix commit `10313d8` and the current code in that same environment both gave 27/30 (final train loss 0.52 and 0.51), so the one-sample difference from the original 28/30 comes from the library/kernel versions, not from the code changes. With n=30, one sample is 3.3 points: treat the result as roughly 90-93%.
 
 - Adapter: r=16, α=32, dropout 0.05, targets q/k/v/o_proj — **1,081,344 trainable of 753,474,368 params (0.14%)**, ~4.3 MB on disk (1,081,344 fp32 params) vs ~600 MB base. The base weights are untouched: the adapter is the whole behavioral delta.
 - Before: model answers in free-form markdown prose (typical instruct style). After: compact Vietnamese JSON with exactly the three keys.
@@ -304,7 +307,7 @@ The final verified suite has 82 tests covering tokenizer/data validation, shapes
 - Training the BPE tokenizers on Vietnamese data (instead of ASCII-only Shakespeare) is a follow-up experiment; the comparison script already shows the failure mode.
 - LoRA/QLoRA fine-tuning: done for `Qwen3.5-0.8B` (see "LoRA/QLoRA exercise"); merging the adapter into a GGUF for Ollama serving is a possible follow-up.
 - LoRA dataset: `lora/data/train.jsonl` has 350 rows but only about 107 unique question/answer pairs (padded by duplication), so training sees repeats and the held-out eval questions share topics with training.
-- LoRA eval topic mappings between eval questions and reference answers are imperfect in places; the 93.33% figure measures JSON format compliance, not answer correctness.
+- LoRA eval topic mappings between eval questions and reference answers are imperfect in places; the 90-93% figure measures JSON format compliance, not answer correctness.
 - LoRA training masks the loss to the assistant answer, but the mask after the answer (terminator and trailing template tokens) has not been verified against the Qwen3.5 chat template.
 - LoRA targets `q/k/v/o_proj`; whether this covers all attention layers of Qwen3.5 (which may mix other layer types) has not been verified.
 - `max_steps` / "264 steps" in LoRA training count micro-batches (batch 4); with grad-accum 2 that is about 132 optimizer steps.
