@@ -146,3 +146,19 @@ def test_benchmark_greedy_mode_is_explicit_in_metadata():
     assert result["cached"]["sampling"] == "greedy"
     assert result["uncached"]["sampling"] == "greedy"
     assert result["cached"]["output_ids"] == result["uncached"]["output_ids"]
+
+
+def test_cli_defaults_fit_default_context():
+    from sample import check_context_budget, parse_args
+
+    args = parse_args(["--checkpoint", "unused.pt"])
+
+    # Must not raise: the documented default invocation has to work.
+    check_context_budget(len(args.prompt), args.max_new_tokens, Config().block_size)
+
+
+def test_cli_context_budget_rejects_overflow_with_clear_message():
+    from sample import check_context_budget
+
+    with pytest.raises(SystemExit, match="--max-new-tokens 122 or less"):
+        check_context_budget(6, 128, 128)
