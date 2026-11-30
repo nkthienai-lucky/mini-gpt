@@ -3,8 +3,8 @@
 Usage (from repo root, with an HF token logged in):
     python scripts/deploy_space.py
 
-Creates the Space if missing, then uploads the runtime files and the trained
-checkpoint. Idempotent: re-running updates the Space in place.
+Creates the Space if missing, then uploads the runtime files and the exported
+numpy weights (no torch). Idempotent: re-running updates the Space in place.
 """
 
 import sys
@@ -48,13 +48,15 @@ The prompt is sanitized to the Shakespeare vocabulary; unknown characters
 RUNTIME_FILES = [
     "app.py",
     "webapp.py",
-    "model.py",
-    "data.py",
+    "hub.py",
+    "infer_np.py",
+    "tokenizer.py",
     "config.py",
-    "checkpoint.py",
+    "gradio_components.py",
+    "weights/shakespeare-step5000.npz",
 ]
 
-REQUIREMENTS = "torch>=2.11\ngradio>=6.0\n"
+REQUIREMENTS = "gradio>=6.0\nnumpy>=1.26\nhuggingface_hub>=1.0\n"
 
 
 def main() -> int:
@@ -97,18 +99,6 @@ def main() -> int:
             repo_type="space",
         )
         print(f"uploaded {name}")
-
-    checkpoint = REPO_ROOT / "checkpoints" / "shakespeare.pt"
-    if not checkpoint.is_file():
-        print(f"missing checkpoint: {checkpoint}", file=sys.stderr)
-        return 1
-    api.upload_file(
-        path_or_fileobj=checkpoint,
-        path_in_repo="checkpoints/shakespeare.pt",
-        repo_id=space_id,
-        repo_type="space",
-    )
-    print("uploaded checkpoints/shakespeare.pt")
 
     print(f"Space: https://huggingface.co/spaces/{space_id}")
     return 0

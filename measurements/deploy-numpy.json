@@ -1,0 +1,32 @@
+[
+  {
+    "label": "numpy-old-cmd",
+    "python": "3.12.16",
+    "install_seconds": 67.1,
+    "site_packages_bytes": 319143217,
+    "pip_cache_bytes": 92187625,
+    "hf_cache_bytes": 41841,
+    "peak_build_disk_bytes": 493835116,
+    "checkpoint_bytes": 10003259,
+    "startup_seconds": 3.77,
+    "rss_peak_kb": 150736,
+    "generate_ms_median": 108.0,
+    "greedy_output": "ROMEO:\nI will not the sent of the sent of the seems\nAnd the sent of the sentence of the seems\nThat sho",
+    "torch_installed": false
+  },
+  {
+    "label": "numpy",
+    "python": "3.12.16",
+    "install_seconds": 32.1,
+    "site_packages_bytes": 319143217,
+    "pip_cache_bytes": 87636439,
+    "hf_cache_bytes": 0,
+    "peak_build_disk_bytes": 489044055,
+    "checkpoint_bytes": 0,
+    "startup_seconds": 2.01,
+    "rss_peak_kb": 150520,
+    "generate_ms_median": 108.6,
+    "greedy_output": "ROMEO:\nI will not the sent of the sent of the seems\nAnd the sent of the sentence of the seems\nThat sho",
+    "torch_installed": false
+  }
+]

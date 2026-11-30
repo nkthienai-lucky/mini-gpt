@@ -79,7 +79,11 @@ def main() -> None:
         rss_peak_kb = vm_hwm_kb(proc.pid)
     finally:
         proc.terminate()
-        proc.wait(timeout=30)
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
     result = {
         "python": platform.python_version(),

@@ -1,6 +1,7 @@
 # Extra dependencies for notebooks/attention_explained.ipynb (not used by the
-# Render build, which installs requirements.txt only).
--r requirements.txt
+# Render build, which installs requirements.txt only; torch comes from
+# requirements-train.txt).
+-r requirements-train.txt
 jupyter>=1.1
 nbconvert>=7.16
 ipykernel>=7.0

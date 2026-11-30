@@ -28,10 +28,17 @@ source ~/ai-roadmap/.venv/bin/activate
 python -c "import torch; print(torch.__version__); print(torch.cuda.is_available())"
 ```
 
-The same commands work on CPU when CUDA is unavailable. Dependencies are listed in `requirements.txt`:
+The same commands work on CPU when CUDA is unavailable. Dependencies are split in two files:
+
+- `requirements.txt` — what the deployed web demo needs: `gradio`, `numpy`, `huggingface_hub`. **No torch.**
+- `requirements-train.txt` — training, tests and weight export: `-r requirements.txt` plus `torch`, `regex`, `pytest`. `requirements-notebook.txt` and `requirements-lora.txt` build on it.
 
 ```bash
+# Serve the demo only (numpy inference)
 python -m pip install -r requirements.txt
+
+# Train, run the full test suite, export weights (CPU-only torch wheel shown)
+python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-train.txt
 ```
 
 The baseline corpus is `data/input.txt`, downloaded from Karpathy's tiny Shakespeare source:
@@ -51,14 +58,20 @@ mini-gpt/
 ├── checkpoint.py   # portable model/tokenizer/optimizer metadata
 ├── benchmark.py    # CPU/CUDA-safe generation timing
 ├── sample.py       # generation and benchmark CLI
-├── webapp.py       # framework-free web demo logic (sanitization, hub fetch)
+├── tokenizer.py    # torch-free CharVocab used by the numpy serving path
+├── infer_np.py     # numpy forward pass, KV cache, sampling, .npz load/save
+├── hub.py          # Hub download of the original .pt (export/notebook/old build command)
+├── webapp.py       # framework-free web demo logic (sanitization, weights loading)
 ├── app.py          # Gradio interface served on Render
 ├── gradio_components.py  # LenientSlider: API-safe slider preprocessing
+├── weights/        # shakespeare-step5000.npz: float32 weights served by the demo
+├── requirements.txt / requirements-train.txt  # serving vs training dependencies
 ├── render.yaml     # Render free deploy config
+├── measurements/   # deploy-torch.json, deploy-numpy.json (local deploy measurements)
 ├── data/input.txt  # tiny Shakespeare baseline corpus
 ├── notebooks/       # attention_explained.ipynb (Vietnamese walkthrough)
 ├── tests/           # data, model, training, checkpoint, sampling, web tests
-└── scripts/         # smoke, tokenizer comparison, hub publish, e2e check
+└── scripts/         # smoke, tokenizer comparison, hub publish, npz export, deploy measurement, e2e check
 ```
 
 ## Architecture and tensor shapes
@@ -141,7 +154,7 @@ Best validation loss `1.6075` at step 4,750 (saved as `checkpoints/best.pt`; the
 
 Note on the last row: this run was trained before the final-evaluation fix in `train.py`, so the `4999` row was measured *before* the 5,000th optimizer update and the saved final weights (`shakespeare.pt`, step 5,000, the checkpoint published on the Hub) were never evaluated during training. Re-evaluating the published checkpoint on CPU afterwards (`estimate_loss`, seed 1337, `eval_iters=500`) gives train `1.3910` / validation `1.6110`, so the table is still representative. Current code evaluates once more after the last update and logs it as step `max_steps` (a re-run would show `5000`, not `4999`).
 
-Sample from `checkpoints/shakespeare.pt` (prompt `ROMEO:`, temperature 0.8, top-k 50, seed 1337):
+Sample from `checkpoints/shakespeare.pt` with the torch `sample.py` (prompt `ROMEO:`, temperature 0.8, top-k 50, seed 1337; the numpy web demo draws different text for the same seed, greedy output is identical):
 
 ```text
 ROMEO:
@@ -188,13 +201,15 @@ The benchmark excludes checkpoint loading and tokenization. It runs one warmup a
 
 ## Web demo
 
-`app.py` serves the trained model as a Gradio interface (prompt, new tokens, temperature, top-k, seed, KV-cache toggle); `webapp.py` holds the framework-free logic covered by `tests/test_webapp.py`:
+`app.py` serves the trained model as a Gradio interface (prompt, new tokens, temperature, top-k, seed, KV-cache toggle). Inference runs in **numpy** (`infer_np.py`, float32, same forward pass and explicit per-layer KV cache as `model.py`), so the deployed app never imports torch. `webapp.py` holds the framework-free logic covered by `tests/test_webapp.py`:
 
 - unknown characters (Vietnamese diacritics, emoji) are dropped from the prompt instead of crashing the 65-character vocabulary;
 - prompts longer than the context keep their tail (reserved 32 slots);
 - an empty sanitized prompt falls back to `ROMEO:`;
 - raw `/generate` API values are normalized before generation (prompt capped to its last 4,096 characters, float/negative token counts and top-k coerced, a cleared/`null` or out-of-range seed replaced, temperature clamped to `[0, 2]`), so malformed requests return text instead of a server error; the sliders are `gradio_components.LenientSlider`, because a stock `gr.Slider` rejects `null`/out-of-range API values (e.g. `top_k=None` from `gradio_client`) before the handler runs — they now pass `null` through to the normalization above and clamp numbers to the slider range;
-- `ensure_checkpoint()` downloads the checkpoint from the Hub when missing, pinned by default to Hub commit `d33c672c8dd52af308b1421f4dfef32157cdeba8` (`webapp.HF_REVISION`), so a later push to the Hub repo cannot silently change the demo. `MINIGPT_CHECKPOINT_REVISION` overrides it (another commit hash, a tag, or `main` to follow the branch). An existing local file is used as-is, without checking its revision. Checkpoints are loaded with `torch.load(weights_only=True)`, so only tensors and plain Python types are accepted.
+- the served weights are the committed `weights/shakespeare-step5000.npz` (3,334,000 bytes), exported from the verified 5,000-step `.pt` (Hub commit `d33c672c8dd52af308b1421f4dfef32157cdeba8`, source SHA-256 `9069cede13d2bd0165e71970c59ad5490feb6d609ee488f1f7f81ae97d4d570f`). The file records its source revision and source hash, the parameter names match the torch `state_dict`, and it is loaded with `np.load(allow_pickle=False)` after its own SHA-256 (`webapp.WEIGHTS_SHA256`, `8b560b22dce7cda2f0e24a3d1b245f1650f87afc716872317780aba7368bd1b6`) is checked at startup. A missing file, a wrong hash or a pickled object fails at startup, not on the first request (`MINIGPT_WEIGHTS` points at another file; the hash check is skipped for an override). No `torch.load` is involved.
+- parity with the torch model on the real checkpoint: max |Δlogits| 3.1e-5 (limit 1e-4), smallest top-1/top-2 margin on the reference path 1.07e-3, and greedy output matches torch for 96 tokens with and without the KV cache. **Greedy output matches the torch version; sampled output for a given seed does not**, because numpy's generator replaces torch's. Temperatures below 1e-6 are treated as greedy.
+- `hub.py` (re-exported by `webapp`) still holds `ensure_checkpoint()`, which downloads the original `.pt` from the Hub when missing, pinned to the same commit (`HF_REVISION`); `MINIGPT_CHECKPOINT_REVISION` overrides it (another commit hash, a tag, or `main`). The demo itself does not call it; it is used for exporting new weights, by the notebook, and by the old Render build command (see Deploy). An existing local file is used as-is, without checking its revision.
 
 Run locally:
 
@@ -210,27 +225,48 @@ bash scripts/e2e_check.sh
 
 ### Deploy
 
-**Live: https://mini-gpt-m48o.onrender.com/** (Render free, Singapore region). The build bakes the checkpoint from the Hugging Face Hub — the checkpoint lives at [Thienpkae/mini-gpt-shakespeare](https://huggingface.co/Thienpkae/mini-gpt-shakespeare) (model repos stay free; Gradio *Spaces* would require HF Pro), so `checkpoints/` stays gitignored.
+**Live: https://mini-gpt-m48o.onrender.com/** (Render free, Singapore region). The repo now ships the exported weights (`weights/shakespeare-step5000.npz`, 3.3 MB), so the build is just `pip install -r requirements.txt` and downloads nothing from the Hub. The original `.pt` still lives at [Thienpkae/mini-gpt-shakespeare](https://huggingface.co/Thienpkae/mini-gpt-shakespeare) (model repos stay free; Gradio *Spaces* would require HF Pro) and `checkpoints/` stays gitignored.
 
 Deploy steps (manual Web Service flow — the manual form does not read `render.yaml`, only Blueprints do):
 
 1. Push to GitHub (Render deploys from the Git repo).
 2. Create a **Web Service** on [render.com](https://render.com) → connect the repo → fill:
-   - Build: `pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt && python -c "from webapp import ensure_checkpoint; print(ensure_checkpoint())"`
+   - Build: `pip install -r requirements.txt`
    - Start: `GRADIO_SERVER_NAME=0.0.0.0 python app.py`
-   - Optional env `HF_TOKEN` (read-only) to silence Hub rate-limit warnings during build.
-3. Wait for the build (installs CPU torch, downloads the checkpoint once) → take the public URL.
+3. Wait for the build (installs gradio and numpy only) → take the public URL.
 
-Verified in production: root HTTP 200; `/generate` API greedy output matches local (`ROMEO:` → `I will not the sent of the sent of the seems...`); Vietnamese+emoji prompts sanitize to the 65-char vocabulary without crashing; no-KV-cache mode works.
+The existing service was created through the manual form, which does not read `render.yaml`, so its dashboard still has the **old build command** (`pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt && python -c "from webapp import ensure_checkpoint; print(ensure_checkpoint())"`). That command keeps working with the new code: it now installs only the new `requirements.txt` (the extra index is unused) and still downloads the `.pt` that the app no longer reads (measured below as `numpy-old-cmd`). Changing the dashboard build command to `pip install -r requirements.txt` is recommended, not required: it drops the useless download and the Hub dependency at build time. The service was not changed as part of this work.
 
-Bumping the checkpoint revision (after uploading a new `shakespeare.pt` with `scripts/publish_checkpoint.py`):
+Verified in production with the torch version: root HTTP 200; `/generate` API greedy output matches local (`ROMEO:` → `I will not the sent of the sent of the seems...`); Vietnamese+emoji prompts sanitize to the 65-char vocabulary without crashing; no-KV-cache mode works.
+
+Bumping the checkpoint (after uploading a new `shakespeare.pt` with `scripts/publish_checkpoint.py`). Use the training venv (`requirements-train.txt`) for steps 2–5:
 
 1. Read the new commit: `curl -s https://huggingface.co/api/models/Thienpkae/mini-gpt-shakespeare | python -c "import json,sys; print(json.load(sys.stdin)['sha'])"`.
 2. Verify that exact revision before pinning it: `MINIGPT_CHECKPOINT=/tmp/check/shakespeare.pt MINIGPT_CHECKPOINT_REVISION=<sha> python -c "from webapp import ensure_checkpoint; print(ensure_checkpoint())"`, then `python sample.py --checkpoint /tmp/check/shakespeare.pt --prompt "ROMEO:" --temperature 0 --device cpu`.
-3. Replace the sha in **both** `webapp.py` (`HF_REVISION`) and `render.yaml` (`MINIGPT_CHECKPOINT_REVISION`); `tests/test_webapp.py` fails if they disagree. The code default is what matters for the existing Render service, because `render.yaml` envVars are only read by Blueprints; if `MINIGPT_CHECKPOINT_REVISION` is set in the Render dashboard, update or delete it there too.
-4. Push to `main`; Render rebuilds and downloads the new revision.
+3. Update the revision and source hash: `HF_REVISION` in `hub.py` (the code default) and in `scripts/export_npz.py`, `SOURCE_SHA256` in `scripts/export_npz.py`, and `MINIGPT_CHECKPOINT_REVISION` in `render.yaml`; `tests/test_hub.py` fails if `hub.py` and `render.yaml` disagree. The code default is what matters for the existing Render service, because `render.yaml` envVars are only read by Blueprints; if `MINIGPT_CHECKPOINT_REVISION` is set in the Render dashboard, update or delete it there too.
+4. Re-export the weights: `python scripts/export_npz.py --checkpoint /tmp/check/shakespeare.pt --out weights/shakespeare-step5000.npz` (rename the file if the step changed, and update `DEFAULT_WEIGHTS` in `webapp.py` and `RUNTIME_FILES` in `scripts/deploy_space.py`). The script prints the new SHA-256. `np.savez` embeds zip timestamps, so every re-export changes the hash: **update `WEIGHTS_SHA256` in `webapp.py` after each export** (the app refuses to start on a mismatch).
+5. Re-run the parity tests (`pytest tests/test_infer_parity.py`, needs torch) and the full suite in both venvs.
+6. Push to `main`; Render rebuilds with the new weights. The `.npz` is committed, so no Hub download happens at build time.
 
-Pinned revision verified 2026-11-30: `d33c672c` holds `shakespeare.pt` (SHA-256 `9069cede13d2bd0165e71970c59ad5490feb6d609ee488f1f7f81ae97d4d570f`, step 5000, best val loss 1.6075); greedy `ROMEO:` output matches the production output above.
+Pinned revision verified 2026-11-30: `d33c672c` holds `shakespeare.pt` (SHA-256 `9069cede13d2bd0165e71970c59ad5490feb6d609ee488f1f7f81ae97d4d570f`, step 5000, best val loss 1.6075); greedy `ROMEO:` output matches the production output above, and the numpy version reproduces the same greedy output (`measurements/*.json`).
+
+#### Measured: torch vs numpy deploy
+
+Produced with `bash scripts/measure_deploy.sh <label> <out.json>` (fresh `uv` Python 3.12 venv, timed build command, `du` of everything the build writes sampled every 0.5 s, then `app.py` served and called 5 times with `ROMEO:`, 96 tokens, greedy, seed 1337). `measurements/deploy-torch.json` is the previous torch build; `measurements/deploy-numpy.json` has the numpy version built with the old dashboard command (`numpy-old-cmd`) and with the new one (`numpy`). **These are local measurements on a WSL2 development machine, not numbers from Render**, and install time depends on the network at the time of the run (the two numpy builds install identical packages: 67.1 s vs 32.1 s).
+
+| Metric | torch | numpy, old build command | numpy, `pip install -r requirements.txt` |
+|---|---:|---:|---:|
+| Install time (s) | 98.1 | 67.1 | 32.1 |
+| site-packages | 1,234.8 MB | 319.1 MB | 319.1 MB |
+| pip cache | 315.0 MB | 92.2 MB | 87.6 MB |
+| Peak build disk | 1,852.6 MB | 493.8 MB | 489.0 MB |
+| Checkpoint downloaded at build | included in peak build disk | 10.0 MB | 0 |
+| Startup to HTTP 200 (s) | 2.89 | 3.77 | 2.01 |
+| RSS peak (VmHWM) | 354.1 MiB (362,588 kB) | 147.2 MiB (150,736 kB) | 147.0 MiB (150,520 kB) |
+| `/generate` median (ms) | 208.2 | 108.0 | 108.6 |
+| torch installed | yes | no | no |
+
+The greedy output is identical in all three records. Peak build disk includes the venv, the pip cache and any downloaded checkpoint; the persistent file in the repo is the 3.3 MB `.npz` (the original `.pt` is 10.0 MB).
 
 HF Spaces note: creating a Gradio Space returned `402 Payment Required` on the free tier (2026) — free accounts get **static** Spaces only, which cannot run this Python app; Render free is the working alternative.
 
@@ -293,12 +329,12 @@ Training notes: assistant-only loss masking (prompt tokens labeled −100); 3 ep
 
 ## Notebook: Attention explained by code
 
-[`notebooks/attention_explained.ipynb`](notebooks/attention_explained.ipynb) walks through causal multi-head self-attention step by step, in Vietnamese, using the repo's own `model.py` and the real 5,000-step checkpoint fetched with `webapp.ensure_checkpoint()` (pinned Hub revision; falls back to random weights offline). It covers Q/K/V projection, head split/merge, scaled dot-product scores and the `√D` variance argument, the causal mask, softmax, the weighted sum, an `assert_close` of the manual implementation against `CausalSelfAttention` and of a full manual forward pass against `model(idx)` logits, attention heatmaps for all 16 heads on a real prompt (layer 0 averages the prefix, layer 1 looks at the previous characters, a layer-2 head points at the first character of the current word, another sinks onto the `\n` after `ROMEO:`), an O(n²) size/timing table, and KV-cache equivalence checks (incremental logits and greedy generation with/without cache).
+[`notebooks/attention_explained.ipynb`](notebooks/attention_explained.ipynb) walks through causal multi-head self-attention step by step, in Vietnamese, using the repo's own `model.py` (so it needs torch: install `requirements-notebook.txt`) and the real 5,000-step checkpoint fetched with `webapp.ensure_checkpoint()` (pinned Hub revision; falls back to random weights offline). It covers Q/K/V projection, head split/merge, scaled dot-product scores and the `√D` variance argument, the causal mask, softmax, the weighted sum, an `assert_close` of the manual implementation against `CausalSelfAttention` and of a full manual forward pass against `model(idx)` logits, attention heatmaps for all 16 heads on a real prompt (layer 0 averages the prefix, layer 1 looks at the previous characters, a layer-2 head points at the first character of the current word, another sinks onto the `\n` after `ROMEO:`), an O(n²) size/timing table, and KV-cache equivalence checks (incremental logits and greedy generation with/without cache).
 
 The committed notebook is executed, so outputs are visible on GitHub. To re-run it:
 
 ```bash
-python -m pip install -r requirements-notebook.txt   # jupyter + matplotlib, not needed for the demo
+python -m pip install -r requirements-notebook.txt   # torch (via requirements-train.txt) + jupyter + matplotlib, not needed for the demo
 jupyter nbconvert --to notebook --execute --inplace notebooks/attention_explained.ipynb
 ```
 
@@ -318,13 +354,13 @@ Run the full CPU workflow:
 bash scripts/smoke.sh
 ```
 
-Or run only tests:
+`smoke.sh` trains, so it needs the training environment. Or run only tests:
 
 ```bash
 pytest -q
 ```
 
-The final verified suite has 106 tests (LoRA tests skip without peft/transformers/bitsandbytes or CUDA) covering tokenizer/data validation, shapes and gradients, causal masking, cache equivalence, overfit/loss reduction, checkpoint portability, deterministic generation, context overflow, benchmark metadata, CLI context budget, and web-demo sanitization/input-normalization/hub-fetch behavior.
+The suite has 151 tests. In the training venv (CPU torch, no peft) 147 pass and 4 skip (LoRA tests need peft/transformers/bitsandbytes or CUDA). In the serving venv (`requirements.txt` + pytest, no torch) 101 pass and 2 skip; the torch parity tests are skipped there. Together they cover tokenizer/data validation, shapes and gradients, causal masking, cache equivalence, overfit/loss reduction, checkpoint portability, deterministic generation, context overflow, benchmark metadata, CLI context budget, and web-demo sanitization/input-normalization/hub-fetch behavior, numpy-versus-torch parity, and weights-file validation.
 
 ## Limitations and follow-up backlog
 

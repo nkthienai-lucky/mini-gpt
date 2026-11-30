@@ -55,14 +55,15 @@ size() { du -sb "$1" 2>/dev/null | cut -f1 || echo 0; }
 site_packages=$(size "$(echo "$VENV"/lib/python3.*/site-packages)")
 pip_cache=$(size "$WORK/pip-cache")
 hf_cache=$(size "$WORK/hf")
+checkpoint_bytes=$(size "$WORK/ckpt") # persistent storage, reported separately
 
 python scripts/measure_serving.py --out "$WORK/serving.json"
 
 python - "$OUT" "$WORK/serving.json" "$LABEL" "$install_seconds" "$site_packages" \
-  "$pip_cache" "$hf_cache" "$peak_build" <<'PY'
+  "$pip_cache" "$hf_cache" "$peak_build" "$checkpoint_bytes" <<'PY'
 import json, sys
 
-out, serving, label, install, site, pipc, hf, peak = sys.argv[1:]
+out, serving, label, install, site, pipc, hf, peak, ckpt = sys.argv[1:]
 s = json.load(open(serving))
 result = {
     "label": label,
@@ -72,6 +73,7 @@ result = {
     "pip_cache_bytes": int(pipc),
     "hf_cache_bytes": int(hf),
     "peak_build_disk_bytes": int(peak),
+    "checkpoint_bytes": int(ckpt),
     "startup_seconds": s["startup_seconds"],
     "rss_peak_kb": s["rss_peak_kb"],
     "generate_ms_median": s["generate_ms_median"],

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Needs the training environment (requirements-train.txt): trains and samples with torch.
 
 if [[ -z "${PYTHON:-}" ]]; then
   if [[ -x "$HOME/ai-roadmap/.venv/bin/python" ]]; then
