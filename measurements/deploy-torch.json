@@ -1,0 +1,14 @@
+{
+  "label": "torch",
+  "python": "3.12.16",
+  "install_seconds": 98.1,
+  "site_packages_bytes": 1234756471,
+  "pip_cache_bytes": 315010529,
+  "hf_cache_bytes": 41895,
+  "peak_build_disk_bytes": 1852554113,
+  "startup_seconds": 2.89,
+  "rss_peak_kb": 362588,
+  "generate_ms_median": 208.2,
+  "greedy_output": "ROMEO:\nI will not the sent of the sent of the seems\nAnd the sent of the sentence of the seems\nThat sho",
+  "torch_installed": true
+}
