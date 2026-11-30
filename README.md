@@ -187,6 +187,7 @@ The benchmark excludes checkpoint loading and tokenization. It runs one warmup a
 - unknown characters (Vietnamese diacritics, emoji) are dropped from the prompt instead of crashing the 65-character vocabulary;
 - prompts longer than the context keep their tail (reserved 32 slots);
 - an empty sanitized prompt falls back to `ROMEO:`;
+- raw `/generate` API values are normalized before generation (prompt capped to its last 4,096 characters, float/negative token counts and top-k coerced, a cleared/`null` or out-of-range seed replaced, temperature clamped to `[0, 2]`), so malformed requests return text instead of a server error;
 - `ensure_checkpoint()` downloads the checkpoint from the Hub when missing. Set `MINIGPT_CHECKPOINT_REVISION` to a commit hash (or tag) to pin the downloaded revision; unset, the repo's default branch is used. Checkpoints are loaded with `torch.load(weights_only=True)`, so only tensors and plain Python types are accepted.
 
 Run locally:

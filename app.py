@@ -32,7 +32,7 @@ def build_demo() -> gr.Blocks:
             prompt,
             max_new_tokens,
             temperature,
-            top_k if top_k > 0 else None,
+            top_k,  # 0/None = off; normalized in generate_demo
             use_kv_cache,
             seed,
         )

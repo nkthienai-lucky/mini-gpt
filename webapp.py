@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -13,6 +14,12 @@ from model import MiniGPT
 DEFAULT_PROMPT = "ROMEO:"
 DEFAULT_CHECKPOINT = Path(__file__).resolve().parent / "checkpoints" / "shakespeare.pt"
 DEFAULT_RESERVED = 32
+DEFAULT_SEED = 1337
+DEFAULT_TEMPERATURE = 0.8
+MAX_TEMPERATURE = 2.0
+# Raw prompt characters kept before sanitizing; far above any useful prompt
+# for a 128-token context, but bounds the per-request work on a public API.
+MAX_PROMPT_CHARS = 4096
 HF_REPO_ID = "Thienpkae/mini-gpt-shakespeare"
 HF_FILENAME = "shakespeare.pt"
 
@@ -47,6 +54,38 @@ def available_new_tokens(prompt_length: int, block_size: int) -> int:
     return max(block_size - prompt_length, 0)
 
 
+def normalize_inputs(
+    prompt: object,
+    max_new_tokens: object,
+    temperature: object,
+    top_k: object,
+    seed: object,
+) -> tuple[str, int, float, int | None, int]:
+    """Coerce raw UI/API values into safe generation arguments.
+
+    The Gradio ``/generate`` endpoint is public: callers can send floats
+    (``8.5``), ``null`` (a cleared Seed box), NaN or huge integers, which
+    would otherwise crash ``range``/``torch.topk``/``manual_seed``.
+    """
+    text = prompt if isinstance(prompt, str) else ""
+    text = text[-MAX_PROMPT_CHARS:]
+
+    def as_float(value: object, default: float) -> float:
+        try:
+            number = float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return default
+        return number if math.isfinite(number) else default
+
+    tokens = max(int(as_float(max_new_tokens, 0.0)), 0)
+    temp = min(max(as_float(temperature, DEFAULT_TEMPERATURE), 0.0), MAX_TEMPERATURE)
+    k = int(as_float(top_k, 0.0))
+    seed_value = (
+        int(seed) if isinstance(seed, int) else int(as_float(seed, DEFAULT_SEED))
+    )
+    return text, tokens, temp, (k if k > 0 else None), seed_value % (2**63)
+
+
 def generate_demo(
     model: MiniGPT,
     tokenizer: CharTokenizer,
@@ -58,6 +97,9 @@ def generate_demo(
     seed: int,
 ) -> str:
     """Generate text from a user prompt, never raising on unknown characters."""
+    prompt, max_new_tokens, temperature, top_k, seed = normalize_inputs(
+        prompt, max_new_tokens, temperature, top_k, seed
+    )
     block_size = model.config.block_size
     cleaned = sanitize_prompt(tokenizer, prompt)
     if not cleaned:
