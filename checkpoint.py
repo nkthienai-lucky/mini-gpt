@@ -53,6 +53,12 @@ def load_checkpoint(
         )
     config = Config(**payload["config"])
     tokenizer = CharTokenizer(payload["tokenizer"]["stoi"])
+    if payload["vocab_size"] != tokenizer.vocab_size:
+        raise ValueError(
+            f"corrupt checkpoint {path}: vocab_size {payload['vocab_size']} "
+            f"does not match the stored tokenizer, which has "
+            f"{tokenizer.vocab_size} characters"
+        )
     model = MiniGPT(payload["vocab_size"], config).to(device)
     model.load_state_dict(payload["model_state_dict"])
     model.eval()

@@ -145,3 +145,18 @@ def test_final_eval_is_not_duplicated_when_max_steps_hits_interval(tmp_path: Pat
 
     assert metrics["steps"] == [0.0, 5.0, 7.0]
 
+
+def test_load_checkpoint_rejects_vocab_size_mismatch(tmp_path: Path):
+    config = tiny_config()
+    tokenizer = CharTokenizer.from_text("abcd" * 20)
+    model = MiniGPT(tokenizer.vocab_size, config)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate)
+    path = tmp_path / "checkpoint.pt"
+    save_checkpoint(path, model, optimizer, config, tokenizer, step=0, metrics={})
+
+    payload = torch.load(path, weights_only=True)
+    payload["tokenizer"]["stoi"] = {"a": 0, "b": 1, "c": 2}
+    torch.save(payload, path)
+
+    with pytest.raises(ValueError, match=r"vocab_size 4 does not match .* has 3 characters"):
+        load_checkpoint(path, torch.device("cpu"))
