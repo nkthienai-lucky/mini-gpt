@@ -22,6 +22,11 @@ MAX_TEMPERATURE = 2.0
 MAX_PROMPT_CHARS = 4096
 HF_REPO_ID = "Thienpkae/mini-gpt-shakespeare"
 HF_FILENAME = "shakespeare.pt"
+# Hub commit of the verified 5,000-step checkpoint (step 5000, best val loss
+# 1.6075, greedy "ROMEO:" -> "I will not the sent of the sent of the seems").
+# Pinned so a later push to the Hub repo cannot silently change the demo.
+# MINIGPT_CHECKPOINT_REVISION overrides it (use "main" to follow the branch).
+HF_REVISION = "d33c672c8dd52af308b1421f4dfef32157cdeba8"
 
 
 def hf_hub_download(
@@ -127,6 +132,11 @@ def resolve_checkpoint() -> Path:
     return DEFAULT_CHECKPOINT
 
 
+def resolve_revision() -> str:
+    """Hub revision to download: env override first, then the pinned commit."""
+    return os.environ.get("MINIGPT_CHECKPOINT_REVISION") or HF_REVISION
+
+
 def ensure_checkpoint(path: Path | None = None) -> Path:
     """Return a readable checkpoint path, downloading from the HF Hub if missing."""
     path = path or resolve_checkpoint()
@@ -136,7 +146,7 @@ def ensure_checkpoint(path: Path | None = None) -> Path:
         HF_REPO_ID,
         HF_FILENAME,
         path.parent,
-        revision=os.environ.get("MINIGPT_CHECKPOINT_REVISION") or None,
+        revision=resolve_revision(),
     )
     if not downloaded.is_file():
         raise FileNotFoundError(f"checkpoint not found locally or on the Hub: {path}")

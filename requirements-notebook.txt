@@ -1,0 +1,7 @@
+# Extra dependencies for notebooks/attention_explained.ipynb (not used by the
+# Render build, which installs requirements.txt only).
+-r requirements.txt
+jupyter>=1.1
+nbconvert>=7.16
+ipykernel>=7.0
+matplotlib>=3.10

@@ -10,3 +10,7 @@ services:
         value: 3.12.4
       - key: HF_HOME
         value: /opt/render/project/.cache/huggingface
+      # Hub commit of the verified checkpoint; keep in sync with webapp.HF_REVISION
+      # (envVars may not apply to an already-created service, so the code default matters).
+      - key: MINIGPT_CHECKPOINT_REVISION
+        value: d33c672c8dd52af308b1421f4dfef32157cdeba8

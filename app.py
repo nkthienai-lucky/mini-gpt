@@ -13,6 +13,7 @@ import gradio as gr
 import torch
 
 from checkpoint import load_checkpoint
+from gradio_components import LenientSlider
 from webapp import DEFAULT_PROMPT, ensure_checkpoint, generate_demo
 
 
@@ -66,13 +67,13 @@ def build_demo() -> gr.Blocks:
                     value=DEFAULT_PROMPT,
                     placeholder="ROMEO: (or any English Shakespeare-ish text)",
                 )
-                max_new_tokens = gr.Slider(
+                max_new_tokens = LenientSlider(
                     minimum=8, maximum=128, value=96, step=8, label="New tokens"
                 )
-                temperature = gr.Slider(
+                temperature = LenientSlider(
                     minimum=0.0, maximum=1.5, value=0.8, step=0.05, label="Temperature"
                 )
-                top_k = gr.Slider(
+                top_k = LenientSlider(
                     minimum=0, maximum=65, value=50, step=1,
                     label="Top-k (0 = off)",
                 )

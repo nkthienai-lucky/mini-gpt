@@ -11,3 +11,5 @@ lora/results.json
 # Local-only agent planning and scratch artifacts
 .superpowers/
 docs/superpowers/
+# Gradio writes a type stub next to modules that subclass its components
+gradio_components.pyi

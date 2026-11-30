@@ -9,10 +9,11 @@
 | Thành phần | Nội dung | Bằng chứng |
 |---|---|---|
 | Mini-GPT baseline | Decoder-only transformer viết tay: attention + MLP, pre-norm, residual — không dùng `nn.Transformer` | `model.py`, 26 test |
-| Train dài 5.000 steps | Val loss **4.239 → 1.611** (best 1.6075 @ step 4500), cosine decay hết lịch | `checkpoints/shakespeare.pt` |
+| Train dài 5.000 steps | Val loss **4.239 → 1.611** (best 1.6075 @ step 4750), cosine decay hết lịch | `checkpoints/shakespeare.pt` |
 | Benchmark KV cache | CPU + GPU, cached vs uncached, median 3 lần chạy | README "Generate and benchmark" |
 | BPE tokenizer | `BasicTokenizer` + `RegexTokenizer` (GPT-4 pattern) viết tay, không thư viện tokenizer | `bpe.py`, 11 test |
 | Thí nghiệm nén | Char-level vs BPE trên cùng corpus: **1.000 → 0.515 → 0.496** token/char | `scripts/compare_tokenizers.py` |
+| Notebook "Attention explained by code" | Q/K/V → mask → softmax → weighted sum, `assert_close` với `model.py`, heatmap 16 head trên checkpoint thật, bảng O(n²), kiểm tra KV cache | `notebooks/attention_explained.ipynb` |
 
 Config baseline: block 128 · 4 layers · 4 heads · n_embd 128 · AdamW lr 3e-4 · batch 32.
 

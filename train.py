@@ -91,29 +91,19 @@ def train_model(
     best_path = checkpoint_path.parent / "best.pt"
     generator = torch.Generator(device=dataset.train.device).manual_seed(config.seed)
 
-    for step in range(config.max_steps):
-        current_lr = learning_rate_at(config, step)
-        for group in optimizer.param_groups:
-            group["lr"] = current_lr
-        if step % config.eval_interval == 0 or step == config.max_steps - 1:
-            losses = estimate_loss(model, dataset, config)
-            metrics["steps"].append(float(step))
-            metrics["train_loss"].append(losses["train"])
-            metrics["val_loss"].append(losses["val"])
-            if losses["val"] < metrics["best_val_loss"]:
-                metrics["best_val_loss"] = losses["val"]
-                metrics["best_step"] = float(step)
-                save_checkpoint(
-                    best_path,
-                    model,
-                    optimizer,
-                    config,
-                    dataset.tokenizer,
-                    step=step,
-                    metrics=metrics,
-                )
+    current_lr = learning_rate_at(config, 0)
+
+    def evaluate_and_save(step: int) -> None:
+        """Evaluate the current weights (after ``step`` optimizer updates)."""
+        losses = estimate_loss(model, dataset, config)
+        metrics["steps"].append(float(step))
+        metrics["train_loss"].append(losses["train"])
+        metrics["val_loss"].append(losses["val"])
+        if losses["val"] < metrics["best_val_loss"]:
+            metrics["best_val_loss"] = losses["val"]
+            metrics["best_step"] = float(step)
             save_checkpoint(
-                latest_path,
+                best_path,
                 model,
                 optimizer,
                 config,
@@ -121,10 +111,26 @@ def train_model(
                 step=step,
                 metrics=metrics,
             )
-            print(
-                f"step {step:>6} | train loss {losses['train']:.4f} "
-                f"| val loss {losses['val']:.4f} | lr {current_lr:.2e}"
-            )
+        save_checkpoint(
+            latest_path,
+            model,
+            optimizer,
+            config,
+            dataset.tokenizer,
+            step=step,
+            metrics=metrics,
+        )
+        print(
+            f"step {step:>6} | train loss {losses['train']:.4f} "
+            f"| val loss {losses['val']:.4f} | lr {current_lr:.2e}"
+        )
+
+    for step in range(config.max_steps):
+        current_lr = learning_rate_at(config, step)
+        for group in optimizer.param_groups:
+            group["lr"] = current_lr
+        if step % config.eval_interval == 0:
+            evaluate_and_save(step)
         x, y = get_batch(
             dataset.train,
             config.block_size,
@@ -140,6 +146,10 @@ def train_model(
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
+
+    # Final evaluation runs after the last optimizer update, so the reported
+    # numbers describe exactly the weights saved below (step == max_steps).
+    evaluate_and_save(config.max_steps)
 
     save_checkpoint(
         checkpoint_path,

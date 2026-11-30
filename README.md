@@ -53,8 +53,10 @@ mini-gpt/
 ├── sample.py       # generation and benchmark CLI
 ├── webapp.py       # framework-free web demo logic (sanitization, hub fetch)
 ├── app.py          # Gradio interface served on Render
+├── gradio_components.py  # LenientSlider: API-safe slider preprocessing
 ├── render.yaml     # Render free deploy config
 ├── data/input.txt  # tiny Shakespeare baseline corpus
+├── notebooks/       # attention_explained.ipynb (Vietnamese walkthrough)
 ├── tests/           # data, model, training, checkpoint, sampling, web tests
 └── scripts/         # smoke, tokenizer comparison, hub publish, e2e check
 ```
@@ -97,7 +99,7 @@ For a longer run, use CUDA when available and keep the checkpoint outside Git:
 python train.py --device cuda --checkpoint checkpoints/shakespeare.pt
 ```
 
-The baseline config uses a 128-character context, 4 layers, 4 heads, 128-dimensional embeddings, AdamW, and a learning rate of `3e-4`. Training evaluates both splits periodically and writes the requested checkpoint plus `latest.pt` and validation-best `best.pt`. In the verified 20-step CPU smoke run, train loss decreased from `4.2373` to `3.2459`.
+The baseline config uses a 128-character context, 4 layers, 4 heads, 128-dimensional embeddings, AdamW, and a learning rate of `3e-4`. Training evaluates both splits periodically and writes the requested checkpoint plus `latest.pt` and validation-best `best.pt`. In the verified 20-step CPU smoke run, train loss decreased from `4.2373` to `3.2229`.
 
 Verified CPU evaluation log for that run:
 
@@ -105,7 +107,9 @@ Verified CPU evaluation log for that run:
 |---:|---:|---:|
 | 0 | 4.2373 | 4.2389 |
 | 10 | 3.5020 | 3.5188 |
-| 19 | 3.2459 | 3.2572 |
+| 20 | 3.2229 | 3.2345 |
+
+The last row is measured after the 20th (final) update, on exactly the weights saved to `smoke.pt` (re-run on CPU 2026-11-30 after the final-evaluation fix; steps 0 and 10 are unchanged). Before the fix the last evaluation ran at step 19, before that update, and reported `3.2459` / `3.2572`.
 
 A short continuation generated from `checkpoints/smoke.pt` with prompt `To `, greedy decoding, and 32 new tokens was:
 
@@ -133,7 +137,9 @@ Selected milestones (train/validation loss):
 | 4000 | 1.4208 | 1.6275 |
 | 4999 | 1.3981 | 1.6114 |
 
-Best validation loss `1.6075` at step 4,500 (saved as `checkpoints/best.pt`). Cosine decay is fully exhausted by the end of the schedule.
+Best validation loss `1.6075` at step 4,750 (saved as `checkpoints/best.pt`; the checkpoint metadata records `best_step=4750`). Cosine decay is fully exhausted by the end of the schedule.
+
+Note on the last row: this run was trained before the final-evaluation fix in `train.py`, so the `4999` row was measured *before* the 5,000th optimizer update and the saved final weights (`shakespeare.pt`, step 5,000, the checkpoint published on the Hub) were never evaluated during training. Re-evaluating the published checkpoint on CPU afterwards (`estimate_loss`, seed 1337, `eval_iters=500`) gives train `1.3910` / validation `1.6110`, so the table is still representative. Current code evaluates once more after the last update and logs it as step `max_steps` (a re-run would show `5000`, not `4999`).
 
 Sample from `checkpoints/shakespeare.pt` (prompt `ROMEO:`, temperature 0.8, top-k 50, seed 1337):
 
@@ -187,8 +193,8 @@ The benchmark excludes checkpoint loading and tokenization. It runs one warmup a
 - unknown characters (Vietnamese diacritics, emoji) are dropped from the prompt instead of crashing the 65-character vocabulary;
 - prompts longer than the context keep their tail (reserved 32 slots);
 - an empty sanitized prompt falls back to `ROMEO:`;
-- raw `/generate` API values are normalized before generation (prompt capped to its last 4,096 characters, float/negative token counts and top-k coerced, a cleared/`null` or out-of-range seed replaced, temperature clamped to `[0, 2]`), so malformed requests return text instead of a server error;
-- `ensure_checkpoint()` downloads the checkpoint from the Hub when missing. Set `MINIGPT_CHECKPOINT_REVISION` to a commit hash (or tag) to pin the downloaded revision; unset, the repo's default branch is used. Checkpoints are loaded with `torch.load(weights_only=True)`, so only tensors and plain Python types are accepted.
+- raw `/generate` API values are normalized before generation (prompt capped to its last 4,096 characters, float/negative token counts and top-k coerced, a cleared/`null` or out-of-range seed replaced, temperature clamped to `[0, 2]`), so malformed requests return text instead of a server error; the sliders are `gradio_components.LenientSlider`, because a stock `gr.Slider` rejects `null`/out-of-range API values (e.g. `top_k=None` from `gradio_client`) before the handler runs — they now pass `null` through to the normalization above and clamp numbers to the slider range;
+- `ensure_checkpoint()` downloads the checkpoint from the Hub when missing, pinned by default to Hub commit `d33c672c8dd52af308b1421f4dfef32157cdeba8` (`webapp.HF_REVISION`), so a later push to the Hub repo cannot silently change the demo. `MINIGPT_CHECKPOINT_REVISION` overrides it (another commit hash, a tag, or `main` to follow the branch). An existing local file is used as-is, without checking its revision. Checkpoints are loaded with `torch.load(weights_only=True)`, so only tensors and plain Python types are accepted.
 
 Run locally:
 
@@ -216,6 +222,15 @@ Deploy steps (manual Web Service flow — the manual form does not read `render.
 3. Wait for the build (installs CPU torch, downloads the checkpoint once) → take the public URL.
 
 Verified in production: root HTTP 200; `/generate` API greedy output matches local (`ROMEO:` → `I will not the sent of the sent of the seems...`); Vietnamese+emoji prompts sanitize to the 65-char vocabulary without crashing; no-KV-cache mode works.
+
+Bumping the checkpoint revision (after uploading a new `shakespeare.pt` with `scripts/publish_checkpoint.py`):
+
+1. Read the new commit: `curl -s https://huggingface.co/api/models/Thienpkae/mini-gpt-shakespeare | python -c "import json,sys; print(json.load(sys.stdin)['sha'])"`.
+2. Verify that exact revision before pinning it: `MINIGPT_CHECKPOINT=/tmp/check/shakespeare.pt MINIGPT_CHECKPOINT_REVISION=<sha> python -c "from webapp import ensure_checkpoint; print(ensure_checkpoint())"`, then `python sample.py --checkpoint /tmp/check/shakespeare.pt --prompt "ROMEO:" --temperature 0 --device cpu`.
+3. Replace the sha in **both** `webapp.py` (`HF_REVISION`) and `render.yaml` (`MINIGPT_CHECKPOINT_REVISION`); `tests/test_webapp.py` fails if they disagree. The code default is what matters for the existing Render service, because `render.yaml` envVars are only read by Blueprints; if `MINIGPT_CHECKPOINT_REVISION` is set in the Render dashboard, update or delete it there too.
+4. Push to `main`; Render rebuilds and downloads the new revision.
+
+Pinned revision verified 2026-11-30: `d33c672c` holds `shakespeare.pt` (SHA-256 `9069cede13d2bd0165e71970c59ad5490feb6d609ee488f1f7f81ae97d4d570f`, step 5000, best val loss 1.6075); greedy `ROMEO:` output matches the production output above.
 
 HF Spaces note: creating a Gradio Space returned `402 Payment Required` on the free tier (2026) — free accounts get **static** Spaces only, which cannot run this Python app; Render free is the working alternative.
 
@@ -276,6 +291,17 @@ after:  {"answer": "Self-attention là cơ chế quan trọng trong RNN và tran
 
 Training notes: assistant-only loss masking (prompt tokens labeled −100); 3 epochs, batch 4 × grad-accum 2, AdamW lr 1e-4, ~6 min wall-clock. Two `apply_chat_template` pitfalls were hit and fixed with regression tests: with fast tokenizers `tokenize=True` returns Encoding lists / `BatchEncoding`, not plain id tensors — always render the template as a string and `.encode()` it, or take `.input_ids` explicitly (`lora/train_lora.py`, `lora/format_metric.py`).
 
+## Notebook: Attention explained by code
+
+[`notebooks/attention_explained.ipynb`](notebooks/attention_explained.ipynb) walks through causal multi-head self-attention step by step, in Vietnamese, using the repo's own `model.py` and the real 5,000-step checkpoint fetched with `webapp.ensure_checkpoint()` (pinned Hub revision; falls back to random weights offline). It covers Q/K/V projection, head split/merge, scaled dot-product scores and the `√D` variance argument, the causal mask, softmax, the weighted sum, an `assert_close` of the manual implementation against `CausalSelfAttention` and of a full manual forward pass against `model(idx)` logits, attention heatmaps for all 16 heads on a real prompt (layer 0 averages the prefix, layer 1 looks at the previous characters, a layer-2 head points at the first character of the current word, another sinks onto the `\n` after `ROMEO:`), an O(n²) size/timing table, and KV-cache equivalence checks (incremental logits and greedy generation with/without cache).
+
+The committed notebook is executed, so outputs are visible on GitHub. To re-run it:
+
+```bash
+python -m pip install -r requirements-notebook.txt   # jupyter + matplotlib, not needed for the demo
+jupyter nbconvert --to notebook --execute --inplace notebooks/attention_explained.ipynb
+```
+
 ## Why attention is O(n²)
 
 For `n` tokens, `QKᵀ` computes a score for every query/key pair, producing an `n × n` attention matrix. The attention score computation therefore costs `O(n² · d)` and the score matrix uses `O(n²)` memory. Doubling context length roughly quadruples this part of the work.
@@ -298,7 +324,7 @@ Or run only tests:
 pytest -q
 ```
 
-The final verified suite has 93 tests (LoRA tests skip without peft/transformers/bitsandbytes or CUDA) covering tokenizer/data validation, shapes and gradients, causal masking, cache equivalence, overfit/loss reduction, checkpoint portability, deterministic generation, context overflow, benchmark metadata, CLI context budget, and web-demo sanitization/input-normalization/hub-fetch behavior.
+The final verified suite has 106 tests (LoRA tests skip without peft/transformers/bitsandbytes or CUDA) covering tokenizer/data validation, shapes and gradients, causal masking, cache equivalence, overfit/loss reduction, checkpoint portability, deterministic generation, context overflow, benchmark metadata, CLI context budget, and web-demo sanitization/input-normalization/hub-fetch behavior.
 
 ## Limitations and follow-up backlog
 
