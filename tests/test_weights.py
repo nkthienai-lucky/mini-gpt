@@ -159,3 +159,50 @@ def test_not_an_npz_is_rejected(tmp_path: Path) -> None:
     path.write_bytes(b"not a zip file")
     with pytest.raises(ValueError):
         load_weights(path)
+
+
+def test_stoi_with_gap_is_rejected(tmp_path: Path) -> None:
+    stoi = dict(VOCAB.stoi)
+    stoi["h"] = 1000  # keeps the count, leaves a gap and a missing index
+    path = tmp_path / "gap.npz"
+    with path.open("wb") as handle:
+        np.savez(handle, meta=_meta(stoi=stoi), **_model().params)
+    with pytest.raises(ValueError, match="stoi"):
+        load_weights(path)
+
+
+def test_stoi_with_duplicate_index_is_rejected(tmp_path: Path) -> None:
+    stoi = dict(VOCAB.stoi)
+    stoi["h"] = stoi["a"]
+    path = tmp_path / "dup.npz"
+    with path.open("wb") as handle:
+        np.savez(handle, meta=_meta(stoi=stoi), **_model().params)
+    with pytest.raises(ValueError, match="stoi"):
+        load_weights(path)
+
+
+def test_save_weights_with_bad_stoi_fails_to_load(tmp_path: Path) -> None:
+    stoi = dict(VOCAB.stoi)
+    stoi["h"] = 1000
+    model = _model()
+    path = tmp_path / "bad.npz"
+    save_weights(
+        path,
+        model.params,
+        CONFIG,
+        CharVocab(stoi),
+        step=1,
+        metrics={},
+        source_revision=REVISION,
+        source_sha256=SOURCE_SHA,
+    )
+    with pytest.raises(ValueError, match="stoi"):
+        load_weights(path)
+
+
+def test_raw_npy_is_rejected_with_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "raw.npz"
+    with path.open("wb") as handle:
+        np.save(handle, np.zeros(3, dtype=np.float32))
+    with pytest.raises(ValueError):
+        load_weights(path)

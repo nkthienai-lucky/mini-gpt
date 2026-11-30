@@ -18,10 +18,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from checkpoint import load_checkpoint  # noqa: E402
+from hub import HF_REVISION  # noqa: E402
 from infer_np import NumpyMiniGPT, load_weights, save_weights  # noqa: E402
 from tokenizer import CharVocab  # noqa: E402
 
-HF_REVISION = "d33c672c8dd52af308b1421f4dfef32157cdeba8"
 SOURCE_SHA256 = "9069cede13d2bd0165e71970c59ad5490feb6d609ee488f1f7f81ae97d4d570f"
 
 

@@ -325,7 +325,8 @@ def load_weights(
     file fails at startup rather than on the first request. Raises
     ``FileNotFoundError`` for a missing file and ``ValueError`` for a hash
     mismatch, a corrupt archive, non-float32 tensors, an unsupported
-    ``format_version`` or an inconsistent vocabulary.
+    ``format_version``, a non-``.npz`` file or an inconsistent vocabulary
+    (``stoi`` must map to exactly ``0..vocab_size-1``).
     """
     path = Path(path)
     raw = path.read_bytes()  # FileNotFoundError propagates.
@@ -335,7 +336,10 @@ def load_weights(
             f"weights file {path} has sha256 {actual}, expected {expected_sha256}"
         )
     try:
-        with np.load(io.BytesIO(raw), allow_pickle=False) as archive:
+        loaded = np.load(io.BytesIO(raw), allow_pickle=False)
+        if not isinstance(loaded, np.lib.npyio.NpzFile):  # raw .npy
+            raise ValueError(f"weights file {path} is not a .npz archive")
+        with loaded as archive:
             if _META_KEY not in archive.files:
                 raise ValueError(f"weights file {path} has no {_META_KEY!r} entry")
             meta_array = archive[_META_KEY]
@@ -364,8 +368,18 @@ def load_weights(
                 f"expected {WEIGHTS_FORMAT_VERSION}"
             )
         config = Config(**meta["config"])
-        stoi = {str(char): int(index) for char, index in meta["stoi"].items()}
+        raw_stoi = meta["stoi"]
+        if not all(
+            isinstance(index, int) and not isinstance(index, bool)
+            for index in raw_stoi.values()
+        ):
+            raise ValueError("stoi indices must be integers")
+        stoi = {str(char): index for char, index in raw_stoi.items()}
         vocab_size = int(meta["vocab_size"])
+        if sorted(stoi.values()) != list(range(len(stoi))):
+            raise ValueError(
+                "stoi indices must be exactly 0..vocab_size-1 without gaps or duplicates"
+            )
         if vocab_size != len(stoi):
             raise ValueError(
                 f"vocab_size {vocab_size} does not match stoi with {len(stoi)} entries"

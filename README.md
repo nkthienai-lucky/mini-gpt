@@ -225,7 +225,7 @@ bash scripts/e2e_check.sh
 
 ### Deploy
 
-**Live: https://mini-gpt-m48o.onrender.com/** (Render free, Singapore region). The repo now ships the exported weights (`weights/shakespeare-step5000.npz`, 3.3 MB), so the build is just `pip install -r requirements.txt` and downloads nothing from the Hub. The original `.pt` still lives at [Thienpkae/mini-gpt-shakespeare](https://huggingface.co/Thienpkae/mini-gpt-shakespeare) (model repos stay free; Gradio *Spaces* would require HF Pro) and `checkpoints/` stays gitignored.
+**Live: https://mini-gpt-m48o.onrender.com/** (Render free, Singapore region). The repo now ships the exported weights (`weights/shakespeare-step5000.npz`, 3.3 MB), so the recommended build is just `pip install -r requirements.txt`, which downloads nothing from the Hub. The live service still runs the old build command (explained below). The original `.pt` still lives at [Thienpkae/mini-gpt-shakespeare](https://huggingface.co/Thienpkae/mini-gpt-shakespeare) (model repos stay free; Gradio *Spaces* would require HF Pro) and `checkpoints/` stays gitignored.
 
 Deploy steps (manual Web Service flow — the manual form does not read `render.yaml`, only Blueprints do):
 
@@ -243,7 +243,7 @@ Bumping the checkpoint (after uploading a new `shakespeare.pt` with `scripts/pub
 
 1. Read the new commit: `curl -s https://huggingface.co/api/models/Thienpkae/mini-gpt-shakespeare | python -c "import json,sys; print(json.load(sys.stdin)['sha'])"`.
 2. Verify that exact revision before pinning it: `MINIGPT_CHECKPOINT=/tmp/check/shakespeare.pt MINIGPT_CHECKPOINT_REVISION=<sha> python -c "from webapp import ensure_checkpoint; print(ensure_checkpoint())"`, then `python sample.py --checkpoint /tmp/check/shakespeare.pt --prompt "ROMEO:" --temperature 0 --device cpu`.
-3. Update the revision and source hash: `HF_REVISION` in `hub.py` (the code default) and in `scripts/export_npz.py`, `SOURCE_SHA256` in `scripts/export_npz.py`, and `MINIGPT_CHECKPOINT_REVISION` in `render.yaml`; `tests/test_hub.py` fails if `hub.py` and `render.yaml` disagree. The code default is what matters for the existing Render service, because `render.yaml` envVars are only read by Blueprints; if `MINIGPT_CHECKPOINT_REVISION` is set in the Render dashboard, update or delete it there too.
+3. Update the revision and source hash: `HF_REVISION` in `hub.py` (the code default; `scripts/export_npz.py` imports it from there), `SOURCE_SHA256` in `scripts/export_npz.py`, and `MINIGPT_CHECKPOINT_REVISION` in `render.yaml`; `tests/test_hub.py` fails if `hub.py` and `render.yaml` disagree. The code default is what matters for the existing Render service, because `render.yaml` envVars are only read by Blueprints; if `MINIGPT_CHECKPOINT_REVISION` is set in the Render dashboard, update or delete it there too.
 4. Re-export the weights: `python scripts/export_npz.py --checkpoint /tmp/check/shakespeare.pt --out weights/shakespeare-step5000.npz` (rename the file if the step changed, and update `DEFAULT_WEIGHTS` in `webapp.py` and `RUNTIME_FILES` in `scripts/deploy_space.py`). The script prints the new SHA-256. `np.savez` embeds zip timestamps, so every re-export changes the hash: **update `WEIGHTS_SHA256` in `webapp.py` after each export** (the app refuses to start on a mismatch).
 5. Re-run the parity tests (`pytest tests/test_infer_parity.py`, needs torch) and the full suite in both venvs.
 6. Push to `main`; Render rebuilds with the new weights. The `.npz` is committed, so no Hub download happens at build time.
@@ -360,7 +360,7 @@ bash scripts/smoke.sh
 pytest -q
 ```
 
-The suite has 151 tests. In the training venv (CPU torch, no peft) 147 pass and 4 skip (LoRA tests need peft/transformers/bitsandbytes or CUDA). In the serving venv (`requirements.txt` + pytest, no torch) 101 pass and 2 skip; the torch parity tests are skipped there. Together they cover tokenizer/data validation, shapes and gradients, causal masking, cache equivalence, overfit/loss reduction, checkpoint portability, deterministic generation, context overflow, benchmark metadata, CLI context budget, and web-demo sanitization/input-normalization/hub-fetch behavior, numpy-versus-torch parity, and weights-file validation.
+The suite has 155 tests. In the training venv (CPU torch, no peft) 151 pass and 4 skip (LoRA tests need peft/transformers/bitsandbytes or CUDA). In the serving venv (`requirements.txt` + pytest, no torch) 105 pass and 2 skip; the torch parity tests are skipped there. In that torch-free venv `conftest.py` also skips collecting the torch-dependent test modules, so fewer tests are collected there than the total above. Together they cover tokenizer/data validation, shapes and gradients, causal masking, cache equivalence, overfit/loss reduction, checkpoint portability, deterministic generation, context overflow, benchmark metadata, CLI context budget, and web-demo sanitization/input-normalization/hub-fetch behavior, numpy-versus-torch parity, and weights-file validation.
 
 ## Limitations and follow-up backlog
 
