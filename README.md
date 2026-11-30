@@ -99,7 +99,7 @@ For a longer run, use CUDA when available and keep the checkpoint outside Git:
 python train.py --device cuda --checkpoint checkpoints/shakespeare.pt
 ```
 
-The baseline config uses a 128-character context, 4 layers, 4 heads, 128-dimensional embeddings, AdamW, and a learning rate of `3e-4`. Training evaluates both splits periodically and writes the requested checkpoint plus `latest.pt` and validation-best `best.pt`. In the verified 20-step CPU smoke run, train loss decreased from `4.2373` to `3.2459`.
+The baseline config uses a 128-character context, 4 layers, 4 heads, 128-dimensional embeddings, AdamW, and a learning rate of `3e-4`. Training evaluates both splits periodically and writes the requested checkpoint plus `latest.pt` and validation-best `best.pt`. In the verified 20-step CPU smoke run, train loss decreased from `4.2373` to `3.2229`.
 
 Verified CPU evaluation log for that run:
 
@@ -107,9 +107,9 @@ Verified CPU evaluation log for that run:
 |---:|---:|---:|
 | 0 | 4.2373 | 4.2389 |
 | 10 | 3.5020 | 3.5188 |
-| 19 | 3.2459 | 3.2572 |
+| 20 | 3.2229 | 3.2345 |
 
-(Recorded before the final-evaluation fix: the last row was evaluated before the 20th update. Current code logs the final evaluation as step `20`, measured on the saved weights, so a re-run shows a slightly different last row.)
+The last row is measured after the 20th (final) update, on exactly the weights saved to `smoke.pt` (re-run on CPU 2026-11-30 after the final-evaluation fix; steps 0 and 10 are unchanged). Before the fix the last evaluation ran at step 19, before that update, and reported `3.2459` / `3.2572`.
 
 A short continuation generated from `checkpoints/smoke.pt` with prompt `To `, greedy decoding, and 32 new tokens was:
 
