@@ -46,24 +46,40 @@ def generate_text(
     return tokenizer.decode(generated[0])
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Generate text from a Mini-GPT checkpoint")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--prompt", default="ROMEO:")
-    parser.add_argument("--max-new-tokens", type=int, default=128)
+    # prompt + new tokens must fit block_size (128 by default): 6 + 100 fits.
+    parser.add_argument("--max-new-tokens", type=int, default=100)
     parser.add_argument("--temperature", type=float, default=0.8)
     parser.add_argument("--top-k", type=int, default=50)
     parser.add_argument("--no-kv-cache", action="store_true")
     parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda"))
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--benchmark", action="store_true")
-    return parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def check_context_budget(prompt_length: int, max_new_tokens: int, block_size: int) -> None:
+    """Fail with an actionable message instead of a deep traceback."""
+    if max_new_tokens < 0:
+        raise SystemExit("--max-new-tokens must be non-negative")
+    if prompt_length + max_new_tokens > block_size:
+        raise SystemExit(
+            f"prompt ({prompt_length} tokens) + --max-new-tokens ({max_new_tokens}) "
+            f"exceeds the model context block_size={block_size}; use "
+            f"--max-new-tokens {max(block_size - prompt_length, 0)} or less"
+        )
 
 
 def main() -> None:
     args = parse_args()
     device = _resolve_device(args.device)
     model, tokenizer, metadata = load_checkpoint(args.checkpoint, device)
+    check_context_budget(
+        len(tokenizer.encode(args.prompt)), args.max_new_tokens, model.config.block_size
+    )
     output = generate_text(
         model,
         tokenizer,

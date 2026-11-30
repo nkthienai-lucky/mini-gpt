@@ -206,3 +206,46 @@ def test_ensure_checkpoint_downloads_missing_file_from_hub(tmp_path, monkeypatch
     monkeypatch.setattr("webapp.DEFAULT_CHECKPOINT", local)
 
     assert ensure_checkpoint(local) == downloaded
+
+
+@pytest.mark.parametrize(
+    "prompt, max_new_tokens, temperature, top_k, seed",
+    [
+        ("ROMEO:", 8.5, 0.8, 5, 1),  # float token count from the API
+        ("ROMEO:", 8.0, 0.8, 5.0, 1),  # float top-k
+        ("ROMEO:", 8, 0.8, 5, None),  # cleared Seed box sends null
+        ("ROMEO:", 8, 0.8, 5, 10**30),  # seed beyond int64
+        ("ROMEO:", -3, 0.8, 5, 1),  # negative token count
+        ("ROMEO:", 8, float("nan"), 5, 1),  # NaN temperature
+        ("ROMEO:", 8, 0.8, None, 1),  # null top-k
+        (None, 8, 0.8, 5, 1),  # null prompt
+    ],
+)
+def test_generate_demo_survives_malformed_api_inputs(
+    prompt, max_new_tokens, temperature, top_k, seed
+):
+    tokenizer = make_tokenizer()
+    model = make_model(tokenizer)
+
+    output = generate_demo(
+        model, tokenizer, prompt, max_new_tokens, temperature, top_k,
+        use_kv_cache=True, seed=seed,
+    )
+
+    assert isinstance(output, str)
+    assert output
+
+
+def test_normalize_inputs_bounds_values():
+    from webapp import MAX_PROMPT_CHARS, MAX_TEMPERATURE, normalize_inputs
+
+    text, tokens, temperature, top_k, seed = normalize_inputs(
+        "x" * (MAX_PROMPT_CHARS + 10) + "END", 8.9, 99.0, 0, -1
+    )
+
+    assert len(text) == MAX_PROMPT_CHARS
+    assert text.endswith("END")
+    assert tokens == 8
+    assert temperature == MAX_TEMPERATURE
+    assert top_k is None
+    assert 0 <= seed < 2**63
